@@ -1715,7 +1715,10 @@ class SessionBackend extends EventEmitter implements ServerBackend {
             }
           : {}),
       };
-      const result = await tool.handle(context, parsed.params);
+      const handled = await tool.handle(context, parsed.params);
+      const result =
+        (!handled.isError && scriptView ? await this.withheldScript(name, scriptView.backend, json) : undefined) ??
+        handled;
       // A script may have read or set a session cookie or storage item: its value joins the
       // redactor before the result leaves, as after a stock call.
       if (SCRIPT_TOOLS.has(name) && browserContext)
@@ -1812,6 +1815,7 @@ class SessionBackend extends EventEmitter implements ServerBackend {
           (pending?.refused ? errorResult(pending.refused, json) : undefined) ??
           (launched.engine === "lightpanda" ? undefined : await coveredBeforeCall(page, name, args, json)) ??
           (await this.withCursor(running, name, page, () => backend.callTool(name, args, signal)));
+        if (!result.isError) result = (await this.withheldScript(name, backend, json)) ?? result;
         if (launched.userBrowser) {
           // A select of one of the person's tabs makes it one the agent works in, before the check below.
           result = userTabSelected(name, args, backend, governor, result, json, this.chosenUserTabs);
@@ -1910,6 +1914,7 @@ class SessionBackend extends EventEmitter implements ServerBackend {
                 ? undefined
                 : await coveredBeforeCall(acted, name, args, json)) ??
               (await this.withCursor(running, name, acted, () => backend.callTool(name, args, signal)));
+            if (!result.isError) result = (await this.withheldScript(name, backend, json)) ?? result;
             if (await closedOwnTab(acted, name, result)) result = await afterOwnClose(backend, args, false);
             void running.cursor?.end(tabs.current(), key);
             this.watch.follow(key, tabs.current());
@@ -2184,6 +2189,26 @@ class SessionBackend extends EventEmitter implements ServerBackend {
    * runs code in this process, which can read the secret store, so it is refused for an
    * identity that has vault credentials at all.
    */
+  /**
+   * After a script tool ran: the checks of `refuseScript` again, once the navigations made during
+   * the call are checked. A page that came to hold filled values while the script ran (a filled
+   * document coming back, here or in a tab near it) may be the one that answered it, so the
+   * result is withheld.
+   */
+  private async withheldScript(
+    name: string,
+    backend: BrowserBackendInstance,
+    json: boolean,
+  ): Promise<ToolResult | undefined> {
+    if (!SCRIPT_TOOLS.has(name)) return undefined;
+    const late = await this.refuseScript(name, backend);
+    if (!late) return undefined;
+    return errorResult(
+      `The result of ${name} is withheld: while it ran, this page or a tab near it came to hold values browser_login filled from the vault, so the script may have read them. ${late.replace(/^\S+ is refused on this page( for now)?: /, "Now ")}`,
+      json,
+    );
+  }
+
   private async refuseScript(name: string, backend: BrowserBackendInstance): Promise<string | undefined> {
     if (!SCRIPT_TOOLS.has(name)) return undefined;
     const identity = this.host.identity;
@@ -2193,6 +2218,9 @@ class SessionBackend extends EventEmitter implements ServerBackend {
     const page = backendContext(backend)?.currentTab()?.page;
     // The check of a held page's last navigation (did it load another document?) is done first.
     await this.host.guard.settled();
+    if (this.host.guard.unconfirmed(page)) {
+      return `${name} is refused on this page for now: it held values browser_login filled from the vault, and its document did not answer in time to confirm it is another one. Try again once the page has loaded.`;
+    }
     if (this.host.guard.holds(page)) {
       return `${name} is refused on this page: it holds values browser_login filled from the vault (or a password typed while recording or with the live view on). Submit the form or navigate away first.`;
     }

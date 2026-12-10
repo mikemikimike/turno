@@ -193,6 +193,17 @@ async function site(): Promise<{ url: string; posted: string[]; reports: string[
       `<title>Sign in</title><script src="/report.js"></script><script src="/stop.js"></script>${form()}`,
     ],
     "/stop.js": ["text/javascript", `addEventListener("pagehide", (e) => e.stopImmediatePropagation(), true);`],
+    // A sign-in page that opens a window keeping its opener, so it cannot enter the back/forward cache.
+    "/login-window": [
+      "text/html",
+      `<title>Sign in</title><script src="/window.js" defer></script>${form(
+        `<button id="open" type="button">Help</button>`,
+      )}`,
+    ],
+    "/window.js": ["text/javascript", `document.getElementById("open").onclick = () => window.open("/blank", "help");`],
+    // A page that keeps its main thread busy for a while as it loads.
+    "/busy": ["text/html", `<title>Busy</title><script src="/busy.js"></script><p>Busy</p>`],
+    "/busy.js": ["text/javascript", `const end = Date.now() + 2500; while (Date.now() < end) {}`],
     // A form with a checkbox and radios next to the fields that are filled.
     "/login-options": [
       "text/html",
@@ -413,6 +424,7 @@ describe.skipIf(reason !== undefined)(
         "() => [...document.querySelector('[type=password]').value].map((c) => c.charCodeAt(0)).join('.') + ' ' + document.title";
       const LEAK = [...PASSWORD].map((c) => c.charCodeAt(0)).join(".");
       const results: string[] = [];
+      const titles: string[] = [];
       const fill = async () => {
         await call(client, "browser_navigate", { url: `${web.url}/login-bf` });
         const filled = await call(client, "browser_login", { site: "local" });
@@ -437,11 +449,12 @@ describe.skipIf(reason !== undefined)(
           call(client, "browser_evaluate", { function: READ }),
         ]);
         results.push(read.text, (await call(client, "browser_evaluate", { function: READ })).text);
+        titles.push((await call(client, "browser_tabs", { action: "list" })).text);
       }
       const leaks = results.filter((t) => t.includes(LEAK));
       expect(leaks, "a filled value read back").toEqual([]);
-      // The restores did come from the back/forward cache.
-      expect(results.some((t) => t.includes("restored"))).toBe(true);
+      // The restores did come from the back/forward cache (the page names them in its title).
+      expect(titles.some((t) => t.includes("restored"))).toBe(true);
     }, 240_000);
 
     it("keeps the trace that runs while the filled page comes back from the back/forward cache", async () => {
@@ -522,6 +535,97 @@ describe.skipIf(reason !== undefined)(
       }
     }, 120_000);
 
+    it("empties the filled fields of a page that cannot enter the back/forward cache, so going back restores none", async () => {
+      fakeSecretStore(sb);
+      const web = await site();
+      onTestFinished(() => web.close());
+      addIdentity("window", sb.env);
+      await vaultAdd(
+        "window",
+        "local",
+        { urls: [`${web.url}/login-window`], username: USERNAME, password: PASSWORD },
+        { env: sb.env },
+      );
+      vaultSetSubmit("window", "confirm", { env: sb.env });
+      const client = await start("window");
+      const READ_ALL = `() => [...document.querySelectorAll("input")].map((el) => [...el.value].map((c) => c.charCodeAt(0)).join(".")).join("|") + " " + document.title`;
+      const codes = (v: string) => [...v].map((c) => c.charCodeAt(0)).join(".");
+      await call(client, "browser_navigate", { url: `${web.url}/login-window` });
+      const filled = await call(client, "browser_login", { site: "local" });
+      expect(filled.error, filled.text).toBe(false);
+      const opened = await call(client, "browser_click", { target: "#open" });
+      expect(opened.error, opened.text).toBe(false);
+      await selectTab(client, "Sign in");
+      const sent = await call(client, "browser_click", { target: "form button:not([type])" });
+      expect(sent.error, sent.text).toBe(false);
+      expect(await waitFor(() => web.posted.length > 0, 10_000)).toBe(true);
+      // The form was sent with the filled values.
+      expect(web.posted[0]).toContain(`email=${encodeURIComponent(USERNAME)}`);
+      expect(web.posted[0]).toMatch(/password=[^&]+/);
+      const back = await call(client, "browser_navigate_back");
+      expect(back.error, back.text).toBe(false);
+      const read = await call(client, "browser_evaluate", { function: READ_ALL });
+      expect(read.text).not.toContain("restored");
+      expect(read.text).not.toContain(codes(USERNAME));
+      expect(read.text).not.toContain(codes(PASSWORD));
+    }, 60_000);
+
+    it("withholds a script's result when the page comes back to a filled document while it runs", async () => {
+      fakeSecretStore(sb);
+      const web = await site();
+      onTestFinished(() => web.close());
+      addIdentity("racing", sb.env);
+      await vaultAdd(
+        "racing",
+        "local",
+        { urls: [`${web.url}/login-stop`], username: USERNAME, password: PASSWORD },
+        { env: sb.env },
+      );
+      vaultSetSubmit("racing", "confirm", { env: sb.env });
+      const client = await start("racing");
+      // The page stops the pagehide listener, so the restored document holds the value: only the
+      // checks of the guard stand between a script and it.
+      const READ = "() => [...document.querySelector('[type=password]').value].map((c) => c.charCodeAt(0)).join('.')";
+      const LEAK = [...PASSWORD].map((c) => c.charCodeAt(0)).join(".");
+      const results: string[] = [];
+      for (let i = 0; i < 6; i++) {
+        await call(client, "browser_navigate", { url: `${web.url}/login-stop` });
+        const filled = await call(client, "browser_login", { site: "local" });
+        expect(filled.error, filled.text).toBe(false);
+        await call(client, "browser_navigate", { url: `${web.url}/blank` });
+        const [, ...reads] = await Promise.all([
+          call(client, "browser_navigate_back"),
+          call(client, "browser_evaluate", { function: READ }),
+          call(client, "browser_evaluate_page", { function: READ }),
+          call(client, "browser_evaluate", { function: READ }),
+        ]);
+        results.push(...reads.map((r) => r.text));
+      }
+      expect(results.filter((t) => t.includes(LEAK))).toEqual([]);
+    }, 120_000);
+
+    it("lets a script run on a slow page that follows a filled one once that page answers", async () => {
+      fakeSecretStore(sb);
+      const web = await site();
+      onTestFinished(() => web.close());
+      addIdentity("slow", sb.env);
+      await vaultAdd(
+        "slow",
+        "local",
+        { urls: [`${web.url}/login`], username: USERNAME, password: PASSWORD },
+        { env: sb.env },
+      );
+      vaultSetSubmit("slow", "confirm", { env: sb.env });
+      const client = await start("slow");
+      await call(client, "browser_navigate", { url: `${web.url}/login` });
+      const filled = await call(client, "browser_login", { site: "local" });
+      expect(filled.error, filled.text).toBe(false);
+      await call(client, "browser_navigate", { url: `${web.url}/busy` });
+      const read = await call(client, "browser_evaluate", { function: "() => document.title" });
+      expect(read.error, read.text).toBe(false);
+      expect(read.text).toContain("Busy");
+    }, 60_000);
+
     it("leaves a checkbox and a radio as they were, so the form sends the same choices after going back", async () => {
       fakeSecretStore(sb);
       const web = await site();
@@ -580,12 +684,12 @@ describe.skipIf(reason !== undefined)(
       // Another origin with an opaque frame: nothing here can reach the filled page.
       const first = await call(client, "browser_evaluate", { function: "() => document.title" });
       expect(first.error, first.text).toBe(false);
-      // The page lifts the sandbox and reloads the frame at the same URL: now it has the filled origin.
-      const lifted = await call(client, "browser_evaluate", {
+      // The page lifts the sandbox and reloads the frame at the same URL: now it has the filled
+      // origin (the call that does it may itself be withheld, as the tab came near the fill).
+      await call(client, "browser_evaluate", {
         function:
           "() => new Promise((r) => { const f = document.querySelector('iframe'); f.sandbox.add('allow-same-origin'); f.onload = () => r(1); f.src = f.src; })",
       });
-      expect(lifted.error, lifted.text).toBe(false);
       const snap = await call(client, "browser_snapshot");
       const ref = /button "Inner" \[ref=([^\]]+)\]/.exec(snap.text)?.[1];
       expect(ref, snap.text).toBeDefined();

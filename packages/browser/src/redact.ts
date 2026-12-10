@@ -192,8 +192,9 @@ export const SCRIPT_TOOLS: ReadonlySet<string> = new Set([
  * The pages `browser_login` filled, while they show a filled document. A same-document navigation
  * (an in-page anchor, the history API) keeps the page held: the filled field is still there.
  * Another document (a submitted form, a new URL) releases it, and a filled document that comes
- * back (from the back/forward cache) holds it again. A filled document that goes into that cache
- * empties the fields that were filled as it is hidden, so it comes back with no value in them.
+ * back (from the back/forward cache) holds it again. A filled document empties the fields that
+ * were filled as it is hidden or unloaded, so neither that cache nor the browser's restore of a
+ * form's fields brings a value back.
  * While a page is held, the host refuses `SCRIPT_TOOLS` on it, and on any page whose frames share
  * a security origin with one of its frames: reading a password field's value back through a
  * script is one line, and a script can encode it past any redaction.
@@ -201,7 +202,9 @@ export const SCRIPT_TOOLS: ReadonlySet<string> = new Set([
 export class VaultGuard {
   private readonly pages = new Set<Page>();
   /** Every page that was ever held, with the marks of its filled documents. */
-  private readonly watched = new Map<Page, { tag(): void }>();
+  private readonly watched = new Map<Page, { tag(): void; check(): void }>();
+  /** Held pages whose document's mark could not be read: read again at the next `settled`. */
+  private readonly unsure = new Set<Page>();
   /** The check of each watched page's last navigation, until it is done. */
   private readonly checks = new Map<Page, Promise<void>>();
 
@@ -248,7 +251,7 @@ export class VaultGuard {
    * cache. After a navigation the page is held exactly when the document it shows carries one of
    * those marks, or when the mark cannot be read (it may be a filled document that is slow).
    */
-  private watch(page: Page): { tag(): void } {
+  private watch(page: Page): { tag(): void; check(): void } {
     const main = page.mainFrame();
     const tokens = new Set<string>();
     let tagging: Promise<unknown> = Promise.resolve();
@@ -273,26 +276,29 @@ export class VaultGuard {
           ),
       ]);
     };
-    const shown = async (): Promise<boolean> => {
+    const shown = async (): Promise<"held" | "free" | "unsure"> => {
       await tagging;
-      if (!tokens.size) return false;
-      if (page.isClosed()) return false;
+      if (!tokens.size || page.isClosed()) return "free";
       const seen = await withinMs(
         main.evaluate(() => (globalThis as Record<string, unknown>).__turnoVaultHeld, undefined, undefined, true),
         ORIGIN_READ_MS,
       ).catch(() => null);
-      if (seen === null) return true;
-      return typeof seen === "string" && tokens.has(seen);
+      if (seen === null) return "unsure";
+      return typeof seen === "string" && tokens.has(seen) ? "held" : "free";
+    };
+    const check = () => {
+      const done = shown().then((state) => {
+        if (state === "free") this.pages.delete(page);
+        else this.pages.add(page);
+        if (state === "unsure") this.unsure.add(page);
+        else this.unsure.delete(page);
+      });
+      this.checks.set(page, done);
     };
     const onNavigated = (frame: OriginFrame) => {
       // Any frame of the page that navigated may hold another origin now.
       filledOrigins.delete(frame);
-      if (frame !== main) return;
-      const check = shown().then((held) => {
-        if (held) this.pages.add(page);
-        else this.pages.delete(page);
-      });
-      this.checks.set(page, check);
+      if (frame === main) check();
     };
     page.on("framenavigated", onNavigated);
     page.once("close", () => {
@@ -300,16 +306,28 @@ export class VaultGuard {
       this.pages.delete(page);
       this.watched.delete(page);
       this.checks.delete(page);
+      this.unsure.delete(page);
     });
-    return { tag };
+    return { tag, check };
   }
 
   holds(page: Page | undefined): boolean {
     return !!page && this.pages.has(page);
   }
 
-  /** Waits until the checks of the watched pages' last navigations are done, so `holds` is current. */
+  /** Whether `page` is held only because its document's mark could not be read (a busy page). */
+  unconfirmed(page: Page | undefined): boolean {
+    return !!page && this.unsure.has(page);
+  }
+
+  /**
+   * Waits until the checks of the watched pages' last navigations are done, so `holds` is
+   * current. A page whose mark could not be read is read again first.
+   */
   async settled(): Promise<void> {
+    await Promise.all(this.checks.values());
+    if (!this.unsure.size) return;
+    for (const page of this.unsure) this.watched.get(page)?.check();
     await Promise.all(this.checks.values());
   }
 
@@ -342,9 +360,11 @@ export class VaultGuard {
  * Runs in the isolated world of a filled document (on an element: that field; on none: the
  * frame). Keeps the filled fields: the given one, and the password-like fields there now (a
  * password, or an `autocomplete` of a password or a one-time code), open shadow roots included.
- * Once per document, a capture listener for `pagehide` empties them when the document goes into
- * the back/forward cache, whatever their type is by then, along with the password-like fields
- * found at that moment. Only those: a checkbox, a radio or a hidden field keeps its value.
+ * Once per document, a capture listener for `pagehide` empties them when the document is hidden
+ * (into the back/forward cache) or unloaded (whose fields the browser would otherwise restore on
+ * going back), whatever their type is by then, along with the password-like fields found at that
+ * moment. A form sent is already serialized by then. Only those: a checkbox, a radio or a hidden
+ * field keeps its value.
  */
 function armClearOnCache(field?: Element): void {
   type Store = { filled: Set<Element> };
@@ -372,8 +392,7 @@ function armClearOnCache(field?: Element): void {
     global.__turnoVaultFilled = made;
     addEventListener(
       "pagehide",
-      (e) => {
-        if (!(e as PageTransitionEvent).persisted) return;
+      () => {
         for (const el of new Set([...made.filled, ...found()])) {
           if ("value" in el) (el as HTMLInputElement).value = "";
         }

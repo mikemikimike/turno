@@ -196,9 +196,11 @@ What it guards against:
   that browser with a frame of the same security origin as one of the filled page's frames
   (`self.origin`, so an about:blank popup counts with its opener's), which could reach the
   filled frame (`window.opener`, a named window); when an origin cannot be read, the call is
-  refused too, saying so. A filled document that goes into the back/forward cache empties the
-  fields that were filled as it is hidden (whatever their type by then, in an open shadow root or
-  in no form), and going back to it holds the page again.
+  refused too, saying so. A filled document empties the fields that were filled as it is hidden
+  or unloaded (whatever their type by then, in an open shadow root or in no form), so going back
+  to it restores no value, and a filled document that comes back from the back/forward cache
+  holds the page again. A script's result is withheld when the page, or a tab near it, comes to
+  hold filled values while the script runs.
   `browser_run_code_unsafe`,
   which runs code in the server process, is refused for any identity that has vault
   credentials. A password goes only into `<input type="password">`, a username and a code only
@@ -241,6 +243,11 @@ What it does not guard against:
   an honest model, not against a model or a page set on extracting a secret.
 - Anything running as your user can ask the secret store for the items, as it can for every
   other secret turno keeps (see out of scope).
+- Emptying the filled fields runs in the page: a script of the page, or one an agent put there
+  before the fill, can stop it or copy the values elsewhere first. Then only the hold stands
+  between the agent's scripts and the values (the refusal, and the result withheld when the
+  page comes to hold them during a call), and a password typed by a person in a step is guarded
+  the same way, by the hold.
 - A script (`browser_evaluate`, `browser_evaluate_page`, `browser_run_code_unsafe`) can
   transform a cookie or token before returning it, a screenshot shows what the page shows, and a trace the agent starts with
   the devtools capability saves the network traffic, cookie headers included, to the workspace.
