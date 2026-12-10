@@ -457,7 +457,7 @@ describe.skipIf(reason !== undefined)(
       expect(titles.some((t) => t.includes("restored"))).toBe(true);
     }, 240_000);
 
-    it("keeps the trace that runs while the filled page comes back from the back/forward cache", async () => {
+    it("keeps the trace that runs while the agent goes back to a filled page", async () => {
       fakeSecretStore(sb);
       const web = await site();
       onTestFinished(() => web.close());

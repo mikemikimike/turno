@@ -1812,11 +1812,12 @@ class SessionBackend extends EventEmitter implements ServerBackend {
         const page = backendContext(backend)?.currentTab()?.page;
         const key = session ?? DIRECT_SESSION;
         await running.cursor?.begin(page, key, this.clients.get(key));
-        result =
+        const refused =
           (pending?.refused ? errorResult(pending.refused, json) : undefined) ??
-          (launched.engine === "lightpanda" ? undefined : await coveredBeforeCall(page, name, args, json)) ??
-          (await this.withCursor(running, name, page, () => backend.callTool(name, args, signal)));
-        result = (await this.withheldScript(name, backend, json)) ?? result;
+          (launched.engine === "lightpanda" ? undefined : await coveredBeforeCall(page, name, args, json));
+        result = refused ?? (await this.withCursor(running, name, page, () => backend.callTool(name, args, signal)));
+        // Only a call that ran has a result to withhold.
+        if (!refused) result = (await this.withheldScript(name, backend, json)) ?? result;
         if (launched.userBrowser) {
           // A select of one of the person's tabs makes it one the agent works in, before the check below.
           result = userTabSelected(name, args, backend, governor, result, json, this.chosenUserTabs);
@@ -1909,13 +1910,13 @@ class SessionBackend extends EventEmitter implements ServerBackend {
                 .catch(() => {});
             const acted = tabs.current();
             await running.cursor?.begin(acted, key, this.clients.get(key));
-            result =
+            const refused =
               (pending?.refused ? errorResult(pending.refused, json) : undefined) ??
-              (running.launched.engine === "lightpanda"
-                ? undefined
-                : await coveredBeforeCall(acted, name, args, json)) ??
-              (await this.withCursor(running, name, acted, () => backend.callTool(name, args, signal)));
-            result = (await this.withheldScript(name, backend, json)) ?? result;
+              (running.launched.engine === "lightpanda" ? undefined : await coveredBeforeCall(acted, name, args, json));
+            result =
+              refused ?? (await this.withCursor(running, name, acted, () => backend.callTool(name, args, signal)));
+            // Only a call that ran has a result to withhold.
+            if (!refused) result = (await this.withheldScript(name, backend, json)) ?? result;
             if (await closedOwnTab(acted, name, result)) result = await afterOwnClose(backend, args, false);
             void running.cursor?.end(tabs.current(), key);
             this.watch.follow(key, tabs.current());
