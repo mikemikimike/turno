@@ -224,7 +224,8 @@ out of each agent that has it.
 
 ## Credential vault
 
-An identity can keep a username, a password, a TOTP secret and passkeys per site in the OS
+An identity can keep a username, a password, a TOTP secret, extra fields (a PIN, an account code,
+a profile to choose: `--field <name>[:choice]`) and passkeys per site in the OS
 secret store (macOS Keychain, Linux Secret Service, or files encrypted with DPAPI for your user
 on Windows), never as plain text. The `browser_login` tool signs in with them on that site's
 sign-in page:

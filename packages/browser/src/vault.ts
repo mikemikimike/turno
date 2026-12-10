@@ -59,6 +59,14 @@ export interface VaultSite {
   password: boolean;
   /** How many passkeys the site holds that it still offers (not revoked); never a value. */
   passkeys: number;
+  /** The names of the site's extra fields (a PIN, an account code), in the order they were given; never a value. */
+  fields: string[];
+  /**
+   * Those of `fields` that are a choice (a profile, a branch to pick: `--field <name>:choice`), not a
+   * secret. A secret field goes only into a password input and is hidden anywhere in results; a
+   * choice goes into a select or a text field and is hidden where it stands as a whole word.
+   */
+  choices: string[];
   created: string;
   updated: string;
 }
@@ -76,9 +84,13 @@ interface PasskeyState {
  * A site in the index file: `passkeys` is left out when there are none, and `passkeyState` holds
  * an entry for every passkey of the item, by credential ID.
  */
-type IndexSite = Omit<VaultSite, "site" | "passkeys" | "password"> & {
+type IndexSite = Omit<VaultSite, "site" | "passkeys" | "password" | "fields" | "choices"> & {
   /** false on a site that holds passkeys only; left out otherwise. */
   password?: false;
+  /** The names of the extra fields; left out when there are none. */
+  fields?: string[];
+  /** The extra fields that are a choice, not a secret; left out when there are none. */
+  choices?: string[];
   passkeys?: number;
   passkeyState?: Record<string, PasskeyState>;
 };
@@ -135,6 +147,8 @@ export interface Credential {
   password?: string;
   totp?: TotpParams;
   passkeys?: PasskeyCredential[];
+  /** Extra named values the site's sign-in asks for (a PIN, an account code, a profile to choose). */
+  fields?: Record<string, string>;
 }
 
 export interface VaultOptions {
@@ -145,6 +159,12 @@ export interface VaultOptions {
 }
 
 const SITE = /^[a-z0-9][a-z0-9._-]{0,62}$/;
+/** The name of an extra field: what `browser_login` takes it by, and looks for in the page. */
+const FIELD = /^[a-z][a-z0-9_-]{0,31}$/;
+/** Most extra fields one site holds. */
+const MAX_FIELDS = 8;
+/** Names an extra field cannot take: the values `browser_login` fills already. */
+const BUILT_IN_FIELDS = new Set(["username", "password", "code", "totp", "passkey"]);
 const MAX_ORIGINS = 10;
 /** Most passkeys one site holds (a parent and a subdomain relying party, one per machine). */
 export const MAX_PASSKEYS = 8;
@@ -204,6 +224,9 @@ function isIndex(v: unknown): v is VaultIndex {
       (s.passkeys === undefined || (Number.isInteger(s.passkeys) && (s.passkeys as number) >= 0)) &&
       (s.password === undefined || s.password === false) &&
       (s.passkeyState === undefined || (isObject(s.passkeyState) && Object.values(s.passkeyState).every(isState))) &&
+      (s.fields === undefined || (Array.isArray(s.fields) && s.fields.every((f) => typeof f === "string"))) &&
+      (s.choices === undefined ||
+        (Array.isArray(s.choices) && s.choices.every((f) => (s.fields as unknown[] | undefined)?.includes(f)))) &&
       typeof s.created === "string" &&
       typeof s.updated === "string",
   );
@@ -280,6 +303,8 @@ function siteOf(site: string, s: IndexSite): VaultSite {
     totp: s.totp,
     password: s.password !== false,
     passkeys: s.passkeys ?? 0,
+    fields: s.fields ?? [],
+    choices: s.choices ?? [],
     created: s.created,
     updated: s.updated,
   };
@@ -332,6 +357,35 @@ export interface VaultAddInput {
   password: string;
   /** A base32 TOTP secret or an otpauth://totp/ URI. */
   totp?: string;
+  /** Extra named values, by field name (`FIELD`), at most `MAX_FIELDS`. */
+  fields?: Record<string, string>;
+  /** Those of `fields` that are a choice, not a secret (see `VaultSite.choices`). */
+  choices?: string[];
+}
+
+/**
+ * Shortest value of a secret field: the redactor hides nothing shorter (`redact.ts`), and a secret
+ * the results could show is not stored.
+ */
+const MIN_SECRET_FIELD = 4;
+
+/** Why a site's extra fields cannot be stored, or undefined; never names a value. */
+function fieldsProblem(fields: Record<string, string>, choices: readonly string[]): string | undefined {
+  const names = Object.keys(fields);
+  if (names.length > MAX_FIELDS) return `at most ${MAX_FIELDS} fields per site`;
+  const unknown = choices.find((c) => !names.includes(c));
+  if (unknown) return `the choice ${unknown} is not one of the site's fields`;
+  for (const name of names) {
+    if (BUILT_IN_FIELDS.has(name)) return `"${name}" is a built-in value of the vault, not a field name`;
+    if (!FIELD.test(name))
+      return `field name "${name}": use lowercase letters, digits, - and _, starting with a letter (at most 32)`;
+    const value = fields[name]!;
+    if (!value) return `the field ${name} is empty`;
+    if (/[\0\r\n]/.test(value)) return `the field ${name} has a line break`;
+    if (!choices.includes(name) && value.trim().length < MIN_SECRET_FIELD)
+      return `the field ${name} is a secret of fewer than ${MIN_SECRET_FIELD} characters, which results could not hide; store it as --field ${name}:choice if it is not a secret`;
+  }
+  return undefined;
 }
 
 /**
@@ -364,6 +418,10 @@ export async function vaultAdd(
   if (input.totp && policy?.disabled?.includes("totp"))
     throw new VaultError(`identity "${id}" has "totp" in its policy's disabled list: store the site without --totp`);
   if (/[\0\r\n]/.test(input.username)) throw new VaultError("the username has a line break");
+  const extra = input.fields && Object.keys(input.fields).length ? input.fields : undefined;
+  const choices = extra ? (input.choices ?? []) : [];
+  const problem = extra ? fieldsProblem(extra, choices) : undefined;
+  if (problem) throw new VaultError(problem);
   const totp = input.totp ? parseTotpSecret(input.totp) : undefined;
   const known = readIndex(id, env).sites[site];
   const store = storeOf(options);
@@ -378,6 +436,7 @@ export async function vaultAdd(
       password: input.password,
       ...(totp ? { totp } : {}),
       ...(kept.length ? { passkeys: kept } : {}),
+      ...(extra ? { fields: { ...extra } } : {}),
     };
     await writeItem(store, item, site, credential, read?.raw);
     const stamp = (options.now ?? new Date()).toISOString();
@@ -388,6 +447,8 @@ export async function vaultAdd(
       origins,
       totp: !!totp,
       ...passkeyEntry(kept, before?.passkeyState),
+      ...(extra ? { fields: Object.keys(extra) } : {}),
+      ...(choices.length ? { choices: [...choices] } : {}),
       created: before?.created ?? stamp,
       updated: stamp,
     };
@@ -653,6 +714,9 @@ export async function vaultAddPasskey(
       totp: before?.totp ?? false,
       ...(before ? (before.password === false ? { password: false as const } : {}) : { password: false as const }),
       ...passkeyEntry(passkeys, previous),
+      // A passkey added to a site keeps the names and kinds of its extra fields.
+      ...(before?.fields?.length ? { fields: before.fields } : {}),
+      ...(before?.choices?.length ? { choices: before.choices } : {}),
       created: before?.created ?? stamp,
       updated: stamp,
     };
@@ -887,6 +951,8 @@ function isCredential(v: unknown): v is Credential & { v: 1 } {
   if (v.username !== undefined && typeof v.username !== "string") return false;
   if (v.password !== undefined && typeof v.password !== "string") return false;
   if (v.passkeys !== undefined && !(Array.isArray(v.passkeys) && v.passkeys.every(isPasskey))) return false;
+  if (v.fields !== undefined && !(isObject(v.fields) && Object.values(v.fields).every((f) => typeof f === "string")))
+    return false;
   // A password, or passkeys only.
   if (typeof v.password !== "string" && !(v.passkeys as unknown[] | undefined)?.length) return false;
   if (v.totp === undefined) return true;
@@ -930,6 +996,7 @@ function credentialOf(raw: string): Credential | undefined {
     ...(v.password !== undefined ? { password: v.password } : {}),
     ...(v.totp ? { totp: v.totp } : {}),
     ...(v.passkeys?.length ? { passkeys: v.passkeys } : {}),
+    ...(v.fields && Object.keys(v.fields).length ? { fields: { ...(v.fields as Record<string, string>) } } : {}),
   };
 }
 
@@ -992,6 +1059,29 @@ interface SiteValues {
   password?: string;
   /** The private keys of its passkeys. */
   keys?: string[];
+  /** Its extra fields, by name. */
+  fields?: Record<string, string>;
+  /** Those of `fields` that are a choice, not a secret. */
+  choices?: string[];
+}
+
+/** The redactor label of a site's extra field: a secret one reads as secret to `recordings.ts`. */
+function fieldLabel(site: string, name: string, choice: boolean): string {
+  return choice ? `${site} ${name}` : `${site} secret ${name}`;
+}
+
+/** Adds a site's extra field values to `redactor`: a secret anywhere, a choice as a whole word. */
+export function redactFields(
+  redactor: Redactor,
+  site: string,
+  fields: Record<string, string> | undefined,
+  choices: readonly string[] = [],
+): void {
+  for (const [name, value] of Object.entries(fields ?? {})) {
+    const choice = choices.includes(name);
+    if (choice) redactor.addName(value, fieldLabel(site, name, true));
+    else redactor.add(value, fieldLabel(site, name, false));
+  }
 }
 
 /**
@@ -1022,11 +1112,15 @@ export class VaultValues {
   ) {
     this.sites = sites;
     this.usernames = [...new Set(sites.map((s) => (s.username ?? "").trim().toLowerCase()).filter(Boolean))];
-    this.passwords = [...new Set(sites.map((s) => s.password ?? "").filter(Boolean))];
+    // An extra field (a PIN, an account code) is matched like a password.
+    this.passwords = [
+      ...new Set(sites.flatMap((s) => [s.password ?? "", ...Object.values(s.fields ?? {})]).filter(Boolean)),
+    ];
     for (const s of sites) {
       if (s.username) this.redactor.addName(s.username, `${s.site} username`);
       if (s.password) this.redactor.add(s.password, `${s.site} password`);
       for (const key of s.keys ?? []) this.redactor.add(key, `${s.site} passkey`);
+      redactFields(this.redactor, s.site, s.fields, s.choices);
       if (!s.username) continue;
       const variants = [...new Set(variantsOf(s.username.trim()).map((v) => v.toLowerCase()))];
       if (variants.length) this.names.push({ variants, mark: `[vault: ${s.site} username]` });
@@ -1063,6 +1157,7 @@ export class VaultValues {
       if (s.username) redactor.addName(s.username, `${s.site} username`);
       if (s.password) redactor.add(s.password, `${s.site} password`);
       for (const key of s.keys ?? []) redactor.add(key, `${s.site} passkey`);
+      redactFields(redactor, s.site, s.fields, s.choices);
     }
   }
 
@@ -1087,6 +1182,12 @@ export async function vaultValues(id: string, options: VaultOptions = {}): Promi
   } catch (err) {
     return new VaultValues([], false, `no secret store: ${firstLine(err)}`);
   }
+  let choicesOf: Record<string, string[] | undefined> = {};
+  try {
+    choicesOf = Object.fromEntries(Object.entries(readIndex(id, env).sites).map(([k, v]) => [k, v.choices]));
+  } catch {
+    /* listed by the summary above: an index read again a moment later reads the same */
+  }
   const values: SiteValues[] = [];
   let problem: string | undefined;
   for (const site of sites) {
@@ -1104,6 +1205,8 @@ export async function vaultValues(id: string, options: VaultOptions = {}): Promi
         ...(credential.username ? { username: credential.username } : {}),
         ...(credential.password ? { password: credential.password } : {}),
         ...(credential.passkeys?.length ? { keys: credential.passkeys.map((p) => p.privateKey) } : {}),
+        ...(credential.fields ? { fields: credential.fields } : {}),
+        ...(choicesOf[site]?.length ? { choices: choicesOf[site] } : {}),
       });
   }
   return new VaultValues(values, problem === undefined, problem);

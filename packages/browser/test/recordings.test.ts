@@ -4,6 +4,7 @@ import { deflateRawSync } from "node:zlib";
 import type { BrowserContext, Page } from "patchright-core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Redactor, VaultGuard } from "../src/redact.js";
+import { redactFields } from "../src/vault.js";
 import {
   type RecordPlan,
   Recording,
@@ -141,6 +142,10 @@ describe("zip reading", () => {
     expect(traceLeaks(file, redactor)).toEqual(["mail password"]);
     writeFileSync(file, zip({ "trace.trace": "Signed in as alice@example.com" }));
     expect(traceLeaks(file, redactor)).toEqual([]);
+    // A vault's secret extra field (a PIN) counts as a secret; a choice (a profile) does not.
+    redactFields(redactor, "app", { pin: "4826-1937", profile: "Staff profile" }, ["profile"]);
+    writeFileSync(file, zip({ "trace.trace": `{"fill":"4826-1937"} {"select":"Staff profile"}` }));
+    expect(traceLeaks(file, redactor)).toEqual(["app secret pin"]);
     writeFileSync(file, "garbage");
     expect(traceLeaks(file, redactor)).toEqual(["unreadable"]);
   });

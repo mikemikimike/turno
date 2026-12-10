@@ -46,8 +46,8 @@ const require = createRequire(import.meta.url);
 /** Default size cap of an identity's recordings. */
 const DEFAULT_RECORD_BYTES = 200 * 1024 ** 2;
 
-/** Values a saved trace must not hold (labels the redactor gives them). */
-const SECRET_LABEL = /password|one-time code|sensitive|passkey/;
+/** Values a saved trace must not hold (labels the redactor gives them; a vault field is "<site> secret <name>"). */
+const SECRET_LABEL = /password|one-time code|sensitive|passkey| secret /;
 
 const INDEX = "index.json";
 const TRACES_TMP = ".traces-tmp";

@@ -28,6 +28,8 @@ const PASSWORD = 'Pa55 w0rd&<"secret">';
 const TOTP_SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
 /** A data URL a page keeps in its storage: 64 KB, thousands of +, / and =. */
 const BIG = `data:image/png;base64,${Buffer.from(Array.from({ length: 48_000 }, (_, i) => (i * 7919) % 256)).toString("base64")}`;
+const PIN = "4826-1937";
+const PROFILE = "Staff profile";
 
 let sb: Sandbox;
 const running: StdioClientTransport[] = [];
@@ -80,6 +82,8 @@ function assertClean(text: string, codes: string[] = []): void {
     // As a browser escapes a value a page writes into its address as it is.
     new URL(`http://x.example/?r=${PASSWORD}`).search.slice(3),
     TOTP_SECRET,
+    PIN,
+    PROFILE,
     ...codes,
   ].filter((v) => text.includes(v));
   // Report how many leaked, never which value.
@@ -105,6 +109,57 @@ async function site(): Promise<{ url: string; posted: string[]; close(): Promise
         <button>Sign in</button></form><p id="keys">none</p>
       <script>const n = {}; document.addEventListener("keydown", (e) => { if (!e.isTrusted || !e.target.name) return;
         n[e.target.name] = (n[e.target.name] || 0) + 1; document.getElementById("keys").textContent = "keys " + Object.entries(n).map(([k, v]) => k + "=" + v).join(" "); }, true);</script>`,
+    // A sign-in that also asks for a PIN and a profile to choose.
+    "/signin": `<title>Sign in</title><form method="post" action="/session">
+        <label>Profile <select id="role" name="role"><option value="client">Client</option><option value="staff">${PROFILE}</option></select></label>
+        <label>Email <input name="email" type="email" autocomplete="username"></label>
+        <label>Password <input name="password" type="password"></label>
+        <label>PIN <input name="pin" type="password" inputmode="numeric"></label>
+        <label>Remember <input type="checkbox" name="remember"></label>
+        <button>Sign in</button></form>`,
+    // A search box of the same site before the sign-in form, whose words hold "pin" inside
+    // others, and a PIN in a password input before the password: only the PIN field takes it.
+    "/pinned": `<title>Account</title><form role="search" action="/find"><input name="q" placeholder="Search shipping options"></form>
+        <input name="keywords" placeholder="Pinned topics">
+        <form method="post" action="/session">
+        <label>Email <input name="email" type="email" autocomplete="username"></label>
+        <input type="password" name="staff_pin" aria-label="PIN">
+        <label>Password <input name="password" type="password"></label>
+        <button>Sign in</button></form>
+      <script>for (const el of document.querySelectorAll("input")) el.addEventListener("input", () => { if (el.name === "q" || el.name === "keywords") document.title = "typed in " + el.name; });</script>`,
+    // A sign-in form with no PIN, and a neighbouring form to change the PIN: the PIN stays out.
+    "/newpin": `<title>Sign in</title><form method="post" action="/session">
+        <label>Email <input name="email" type="email" autocomplete="username"></label>
+        <label>Password <input name="password" type="password"></label>
+        <button>Sign in</button></form>
+        <form action="/change"><label>Current password <input name="current" type="password"></label>
+        <label>New PIN <input name="new_pin" type="tel"></label><button>Change</button></form>
+        <p>Support: <input name="contact_phone" type="tel" aria-label="Contact phone"></p>`,
+    // A change-PIN form first, whose field a loose username selector finds, then a sign-in form
+    // with no username field and a PIN on a phone keypad.
+    "/pinfirst": `<title>Sign in</title><form action="/change"><label>User reference <input name="user_ref"></label>
+        <label>New PIN <input name="new_pin" type="tel"></label><button>Change</button></form>
+        <form method="post" action="/session"><label>Password <input name="password" type="password"></label>
+        <label>PIN <input name="pin" type="tel"></label><button>Sign in</button></form>`,
+    // A form to set a PIN, with one password input, before the sign-in form.
+    "/setpin": `<title>Sign in</title><form action="/change"><label>New PIN <input name="new_pin" type="password"></label><button>Set</button></form>
+        <form method="post" action="/session"><label>Email <input name="email" type="email" autocomplete="username"></label>
+        <label>Password <input name="password" type="password"></label><button>Sign in</button></form>`,
+    // The second step of a sign-in: a PIN on a phone keypad, and a contact phone below it.
+    // Its contact fields say "PIN" too, but their autocomplete says what they are.
+    "/pinstep": `<title>PIN</title><form method="post" action="/session"><label>PIN <input name="digits" type="tel"></label><button>Continue</button></form>
+        <p>Call us: <input name="contact_phone" type="tel" aria-label="Phone"></p>
+        <form action="/contact"><label>Contact PIN <input name="contact_pin" type="tel" autocomplete="tel"></label>
+        <label>PIN code <input name="postal" type="tel" autocomplete="shipping postal-code"></label></form>`,
+    // A page with no form element, as many single-page apps build one, and a contact phone.
+    "/spa": `<title>App</title><div><label>Email <input name="email" type="email" autocomplete="username"></label>
+        <label>Password <input name="password" type="password"></label><label>PIN <input name="pin" type="tel"></label></div>
+        <footer>Contact <input name="contact_phone" type="tel" aria-label="Contact phone"></footer>`,
+    // Two fields that both carry the name: neither is filled.
+    "/twopins": `<title>Two</title><form method="post" action="/session">
+        <label>Email <input name="email" type="email"></label><label>Password <input name="password" type="password"></label>
+        <label>Card PIN <input name="card_pin" type="password"></label><label>Staff PIN <input name="staff_pin" type="password"></label>
+        <button>Sign in</button></form>`,
     "/welcome": `<title>Account</title><p>Signed in as ${USERNAME}</p>`,
     // A page whose address and links carry a stored value under a parameter named for something
     // else, and an API that answers with it.
@@ -336,6 +391,141 @@ describe.skipIf(reason !== undefined)(
         expect(res.text.includes(BIG.slice(30, 1030)), name).toBe(false);
         expect(res.text.length, name).toBeLessThan(20_000);
       }
+    }, 120_000);
+
+    it("fills a site's extra fields, a select by its option, found by name or named by the model", async () => {
+      const web = await site();
+      onTestFinished(() => web.close());
+      addIdentity("extra", sb.env);
+      await vaultAdd(
+        "extra",
+        "local",
+        {
+          urls: [`${web.url}/login`],
+          username: USERNAME,
+          password: PASSWORD,
+          fields: { pin: PIN, profile: PROFILE },
+          choices: ["profile"],
+        },
+        { env: sb.env },
+      );
+      const client = await start("extra");
+      await call(client, "browser_navigate", { url: `${web.url}/signin` });
+      // A field the vault does not hold, and one that cannot take a value, are refused.
+      const unknown = await call(client, "browser_login", { site: "local", fields: { branch: "#role" } });
+      expect(unknown.error).toBe(true);
+      expect(unknown.text).toMatch(/"local" has no field "branch" in the vault; its fields: pin, profile/);
+      const checkbox = await call(client, "browser_login", { site: "local", fields: { pin: "[name=remember]" } });
+      expect(checkbox.error).toBe(true);
+      expect(checkbox.text).toMatch(
+        /is an input of type checkbox, not a password or tel input; the pin goes only into a password or tel input, since it is a secret/,
+      );
+      // A secret never goes into a text field the model names, where the page could show it.
+      const text = await call(client, "browser_login", { site: "local", fields: { pin: "[name=email]" } });
+      expect(text.error).toBe(true);
+      expect(text.text).toMatch(/is an input of type email, not a password or tel input/);
+      expect(web.posted).toEqual([]);
+
+      const filled = await call(client, "browser_login", { site: "local", fields: { profile: "#role" } });
+      expect(filled.error, filled.text).toBe(false);
+      expect(filled.text).toMatch(/Filled the pin, profile, username and password of "local"/);
+      expect(filled.text).toMatch(/Submitted the form/);
+      assertClean(filled.text);
+      expect(web.posted).toHaveLength(1);
+      const body = new URLSearchParams(web.posted[0]);
+      expect(body.get("role")).toBe("staff");
+      expect(body.get("pin") === PIN && body.get("password") === PASSWORD && body.get("email") === USERNAME).toBe(true);
+
+      // On a page without them, the result says which were not filled.
+      await call(client, "browser_navigate", { url: `${web.url}/login` });
+      const plain = await call(client, "browser_login", { site: "local" });
+      expect(plain.error, plain.text).toBe(false);
+      expect(plain.text).toMatch(
+        /Not filled: the pin and profile \(no field of the page matched; pass its ref in fields: a password input, or a tel input that says the field's name\)/,
+      );
+      assertClean(plain.text);
+
+      // Words that hold "pin" inside others, a search form and a PIN before the password.
+      await call(client, "browser_navigate", { url: `${web.url}/pinned` });
+      const pinned = await call(client, "browser_login", { site: "local" });
+      expect(pinned.error, pinned.text).toBe(false);
+      expect(pinned.text).toMatch(/Filled the pin, username and password of "local"/);
+      expect(web.posted).toHaveLength(3);
+      const second = new URLSearchParams(web.posted[2]);
+      expect(second.get("staff_pin") === PIN && second.get("password") === PASSWORD).toBe(true);
+
+      // Two fields that carry the name: the model names one by ref, nothing is filled before.
+      await call(client, "browser_navigate", { url: `${web.url}/twopins` });
+      const two = await call(client, "browser_login", { site: "local" });
+      expect(two.error).toBe(true);
+      expect(two.text).toMatch(
+        /2 fields of the page match the pin; take a snapshot and pass the right one's ref in fields/,
+      );
+      const named = await call(client, "browser_login", { site: "local", fields: { pin: "[name=staff_pin]" } });
+      expect(named.error, named.text).toBe(false);
+      expect(web.posted).toHaveLength(4);
+      const third = new URLSearchParams(web.posted[3]);
+      expect(third.get("staff_pin") === PIN && third.get("card_pin") === "").toBe(true);
+      assertClean(named.text);
+
+      // Only the form of the password counts: the change-PIN form next to it is left alone, and a
+      // ref to a field outside the sign-in form (a contact phone) is refused.
+      await call(client, "browser_navigate", { url: `${web.url}/newpin` });
+      const outside = await call(client, "browser_login", { site: "local", fields: { pin: "[name=contact_phone]" } });
+      expect(outside.error).toBe(true);
+      expect(outside.text).toMatch(/is not in the form of the password \(or username\) browser_login fills/);
+      const scoped = await call(client, "browser_login", { site: "local" });
+      expect(scoped.error, scoped.text).toBe(false);
+      expect(scoped.text).toMatch(/Not filled: the pin and profile \(no field of the page matched/);
+      assertClean(scoped.text);
+      expect(web.posted).toHaveLength(5);
+
+      // With no username field in the sign-in form, the PIN follows the password, not a field a
+      // loose username selector found in the form before it.
+      await call(client, "browser_navigate", { url: `${web.url}/pinfirst` });
+      const first = await call(client, "browser_login", { site: "local" });
+      expect(first.error, first.text).toBe(false);
+      expect(web.posted).toHaveLength(6);
+      const fifth = new URLSearchParams(web.posted[5]);
+      expect(fifth.get("pin") === PIN && fifth.get("password") === PASSWORD).toBe(true);
+      assertClean(first.text);
+
+      // A set-PIN form with one password input first: its input took the PIN, and the password
+      // is not looked for in another form; nothing is filled until the model names the fields.
+      await call(client, "browser_navigate", { url: `${web.url}/setpin` });
+      const setPin = await call(client, "browser_login", { site: "local" });
+      expect(setPin.error).toBe(true);
+      expect(setPin.text).toMatch(
+        /its form has no other password input, while another form of the page has one; nothing was filled/,
+      );
+      const typed = await call(client, "browser_evaluate", {
+        function: '() => "filled inputs: " + [...document.querySelectorAll("input")].filter((i) => i.value).length',
+      });
+      expect(typed.text).toContain("filled inputs: 0");
+      expect(web.posted).toHaveLength(6);
+
+      // A tel input takes a secret only when it says it is that field, found or named alike: a
+      // contact phone is refused, on a page with no form too, and the PIN of a second step is found.
+      await call(client, "browser_navigate", { url: `${web.url}/spa` });
+      const spa = await call(client, "browser_login", { site: "local", fields: { pin: "[name=contact_phone]" } });
+      expect(spa.error).toBe(true);
+      expect(spa.text).toMatch(/is a tel input whose name, id, label, aria-label or placeholder does not say "pin"/);
+      await call(client, "browser_navigate", { url: `${web.url}/pinstep` });
+      const phone = await call(client, "browser_login", { site: "local", fields: { pin: "[name=contact_phone]" } });
+      expect(phone.error).toBe(true);
+      expect(phone.text).toMatch(
+        /does not say "pin"; a secret goes into a tel input only when the field says it is the pin/,
+      );
+      const postal = await call(client, "browser_login", { site: "local", fields: { pin: "[name=postal]" } });
+      expect(postal.error).toBe(true);
+      expect(postal.text).toMatch(
+        /is a tel input with autocomplete shipping postal-code \(a phone number or postal code\)/,
+      );
+      const step = await call(client, "browser_login", { site: "local" });
+      expect(step.error, step.text).toBe(false);
+      expect(web.posted).toHaveLength(7);
+      expect(new URLSearchParams(web.posted[6]).get("digits") === PIN).toBe(true);
+      assertClean(step.text);
     }, 120_000);
 
     it("submits by default, and neither the result nor the page after it shows a value", async () => {

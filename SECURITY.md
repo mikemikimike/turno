@@ -173,7 +173,9 @@ tools), is written to the audit log (`turno identity log`). Details:
 ### The credential vault
 
 `turno browser vault add <identity> <site>` stores a username, a password and optionally a
-TOTP secret for one site of one browser identity, and the `browser_login` tool fills them into
+TOTP secret and extra fields (a PIN, an account code: `--field <name>`; a profile to choose:
+`--field <name>:choice`) for one site of one browser
+identity, and the `browser_login` tool fills them into
 that site's sign-in form. The
 values come from a prompt (hidden for the password and the TOTP secret) or stdin, go straight
 to the secret store, and are read back only inside `turno-browser-mcp`. None is ever a command
@@ -184,24 +186,25 @@ receives a value.
 What it guards against:
 
 - **Leaking into the conversation.** The server reads the identity's vault as it starts, and
-  again when `vault add` or `vault rm` change it, and each username, password and passkey key
-  joins a redactor that every result and error of that server passes through, before any call
-  returns. So a snapshot of the filled form, a page that shows the username of a session kept
-  from before, a network request body, a console message or an error shows `[vault: <site> ...]`
-  instead. It matches a value of up to 64 characters (fewer when most are symbols) character by
-  character, and each character other than a letter or a digit in any of its forms, mixed as a
-  browser or a server mixes them: as typed, percent-escaped in either case and encoded twice,
-  `+` for a space, JSON and `util.inspect` escapes (nested in a second JSON string too) and HTML
-  entities (named, decimal, hex). So a value a site repeats in its own address under a parameter
-  named for something else (`?ref=...`) shows the mark there too, also when the page writes it
-  unencoded and the browser escapes only some of its characters. A password, a passkey key or a
-  one-time code is hidden anywhere, inside other text too; a username only where it stands as a
-  whole word, in any case, so the username `admin` does not break "administrator"; an escape
-  right before it (`%2F` in `?next=%2Fusers%2Fadmin`, `\n` in a JSON string) counts as a
-  boundary. A value shorter than 4 characters is never hidden. One-time codes stay redacted for
-  10 minutes. When the secret store cannot be read (a locked keychain, a failing helper), the
-  server says so on stderr and in a `Vault` note on every result until a later read succeeds,
-  since those results may show a value.
+  again when `vault add` or `vault rm` change it, and each username, password, extra field and
+  passkey key joins a redactor that every result and error of that server passes through, before
+  any call returns. So a snapshot of the filled form, a page that shows the username of a
+  session kept from before, a network request body, a console message or an error shows
+  `[vault: <site> ...]` instead. It matches a value of up to 64 characters (fewer when most are
+  symbols) character by character, and each character other than a letter or a digit in any of
+  its forms, mixed as a browser or a server mixes them: as typed, percent-escaped in either case
+  and encoded twice, `+` for a space, JSON and `util.inspect` escapes (nested in a second JSON
+  string too) and HTML entities (named, decimal, hex). So a value a site repeats in its own
+  address under a parameter named for something else (`?ref=...`) shows the mark there too, also
+  when the page writes it unencoded and the browser escapes only some of its characters. A
+  password, a secret extra field, a passkey key or a one-time code is hidden anywhere, inside
+  other text too; a username or a `choice` field only where it stands as a whole word, in any
+  case, so the username `admin` does not break "administrator"; an escape right before it (`%2F`
+  in `?next=%2Fusers%2Fadmin`, `\n` in a JSON string) counts as a boundary. A value shorter than
+  4 characters is never hidden, so `vault add` refuses a shorter secret field. One-time codes
+  stay redacted for 10 minutes. When the secret store cannot be read (a locked keychain, a
+  failing helper), the server says so on stderr and in a `Vault` note on every result until a
+  later read succeeds, since those results may show a value.
 - **Leaking into files.** The same redactor covers what the server writes: the snapshots,
   console logs and saved bodies in `.playwright-mcp`, flows, and its stderr (the background
   server's `server.log`), a fatal error that ends the server included. Screenshots, PDFs, videos

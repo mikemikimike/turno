@@ -44,6 +44,7 @@ const ADD_FLAGS = {
   "username-stdin": { type: "boolean" },
   username: { type: "string" },
   totp: { type: "boolean" },
+  field: { type: "string", multiple: true },
   ...DRY_RUN,
 } as const;
 
@@ -69,14 +70,24 @@ async function add(c: Ctx, args: string[], io: Io, input: VaultInput): Promise<n
     io,
     p.positionals,
     2,
-    "add <identity> <site> --url <sign-in page> [--username-stdin] [--totp]",
+    "add <identity> <site> --url <sign-in page> [--username-stdin] [--totp] [--field <name>]...",
   );
   const urls = (p.values.url as string[] | undefined) ?? [];
   if (!urls.length) return fail("give the sign-in page with --url (for example --url https://github.com/login)");
   const withTotp = bool(p, "totp");
+  // Only the names of the extra fields are arguments; their values are asked or piped.
+  // `--field <name>` is a secret (a PIN, a key); `--field <name>:choice` is not (a profile to pick).
+  const specs = (p.values.field as string[] | undefined) ?? [];
+  const badKind = specs.find((f) => /:/.test(f) && !/:(secret|choice)$/.test(f));
+  if (badKind) return fail(`--field ${badKind}: the kind after the name is secret (the default) or choice`);
+  const fieldNames = specs.map((f) => f.replace(/:(secret|choice)$/, ""));
+  const choices = specs.filter((f) => f.endsWith(":choice")).map((f) => f.replace(/:choice$/, ""));
+  const twice = fieldNames.find((n, i) => fieldNames.indexOf(n) !== i);
+  if (twice) return fail(`--field ${twice} is given twice`);
   if (bool(p, "dry-run")) {
+    const extra = fieldNames.length ? `, the field${fieldNames.length === 1 ? "" : "s"} ${fieldNames.join(", ")}` : "";
     io.out(
-      `(dry run) would store a username, a password${withTotp ? " and a TOTP secret" : ""} for ${site} in browser identity "${id}"`,
+      `(dry run) would store a username, a password${withTotp ? ", a TOTP secret" : ""}${extra} for ${site} in browser identity "${id}"`,
     );
     return 0;
   }
@@ -91,6 +102,7 @@ async function add(c: Ctx, args: string[], io: Io, input: VaultInput): Promise<n
     );
   let password: string;
   let totp: string | undefined;
+  const fields: Record<string, string> = {};
   if (input.isTty()) {
     if (usernameStdin)
       return fail("--username-stdin reads a pipe; on a terminal leave it out and answer the prompt for the username");
@@ -104,6 +116,10 @@ async function add(c: Ctx, args: string[], io: Io, input: VaultInput): Promise<n
     username ??= await input.visible(`Username for ${site}: `);
     password = await input.hidden(`Password for ${site} (input hidden): `);
     if (withTotp) totp = await input.hidden("TOTP secret or otpauth:// URI (input hidden): ");
+    for (const name of fieldNames)
+      fields[name] = choices.includes(name)
+        ? await input.visible(`${name} for ${site}: `)
+        : await input.hidden(`${name} for ${site} (input hidden): `);
   } else {
     if (!usernameStdin && username === undefined)
       return fail(
@@ -121,16 +137,30 @@ async function add(c: Ctx, args: string[], io: Io, input: VaultInput): Promise<n
       return fail(
         `--totp reads the TOTP secret from the ${usernameStdin ? "third" : "second"} line of stdin, and it is empty`,
       );
+    const first = (withTotp ? 2 : 1) + (usernameStdin ? 1 : 0);
+    for (const [i, name] of fieldNames.entries()) {
+      const value = lines[(withTotp ? 2 : 1) + i] ?? "";
+      if (!value) return fail(`the field ${name} (line ${first + i + 1} of stdin) is empty; nothing was stored`);
+      fields[name] = value;
+    }
   }
   if (!password) return fail("the password is empty; nothing was stored");
   const entry = await mod.vaultAdd(
     id!,
     site!,
-    { urls, username: username ?? "", password, ...(totp ? { totp } : {}) },
+    {
+      urls,
+      username: username ?? "",
+      password,
+      ...(totp ? { totp } : {}),
+      ...(fieldNames.length ? { fields } : {}),
+      ...(choices.length ? { choices } : {}),
+    },
     { env: io.env },
   );
+  const stored = ["username", "password", ...(entry.totp ? ["TOTP secret"] : []), ...(entry.fields ?? [])];
   io.out(
-    `stored the credentials of ${entry.site} for browser identity "${id}" (username, password${entry.totp ? ", TOTP secret" : ""}) in the secret store`,
+    `stored the credentials of ${entry.site} for browser identity "${id}" (${stored.join(", ")}) in the secret store`,
   );
   io.out(`origins: ${entry.origins.join(", ")}`);
   nextStep(
@@ -162,6 +192,7 @@ async function list(c: Ctx, args: string[], io: Io): Promise<number> {
     [
       ...(s.password ? ["password"] : []),
       ...(s.totp ? ["totp"] : []),
+      ...(s.fields ?? []).map((f) => (s.choices?.includes(f) ? `${f}:choice` : f)),
       ...(s.passkeys ? [`${s.passkeys} passkey${s.passkeys === 1 ? "" : "s"}`] : []),
     ].join("+"),
   );
@@ -443,14 +474,22 @@ other copy works. The identity's policy with "passkey" in its disabled list refu
 and so does an agent session, whatever the flags say: it runs only in your own terminal.
 --dry-run makes every check of the real export and lists the files it would write.`;
 
-const FOOTER = `The vault keeps a username, a password and optionally a TOTP secret per site for one
-browser identity, only in the secret store (the macOS Keychain or the Linux Secret Service).
+const FOOTER = `The vault keeps a username, a password, optionally a TOTP secret and up to 8 extra
+fields (--field <name>: a PIN, an account code; --field <name>:choice: a profile to choose) per site for one browser identity, only in the secret store (the macOS Keychain or the Linux Secret Service).
 The browser_login tool fills them into the site's sign-in page without the agent seeing them,
 and only on the origins given with --url. In a terminal the username is asked, and the password
 and the TOTP secret with hidden prompts. From a pipe, --username-stdin reads the username from
 the first line of stdin, then the password and, with --totp, the TOTP secret (base32, or the
-otpauth:// URI of the QR code), one per line. --username <name> still works, with a warning: any
-user of the machine can read a command's arguments in the process list.`;
+otpauth:// URI of the QR code), one per line, then each --field in the order given (asked
+hidden on a terminal, a choice asked visibly). A field is a secret by default: browser_login
+fills it only into a password or tel input of the site's sign-in form, and every result hides it
+anywhere; a secret needs 4 characters at least. A choice goes into a select or a text field and
+is hidden where it stands as a whole word. browser_login looks for the page field whose name,
+id, autocomplete or label is the field's name as a whole word, in the form of the username and
+password it fills, and fills none when two match: the agent then names it by ref in fields. A
+select gets the option whose value or label is the stored value.
+--username <name> still works, with a warning: any user of the machine can read a command's
+arguments in the process list.`;
 
 /** The `vault` group. */
 export function vaultCommand(c: Ctx): Command {
@@ -470,8 +509,9 @@ export function vaultCommand(c: Ctx): Command {
     };
   const subs: Record<string, Sub> = {
     add: {
-      summary: "store a site's username, password and optional TOTP secret (asked hidden, or on stdin)",
-      synopsis: "<identity> <site> --url <sign-in page> [--url <url>]... [--username-stdin] [--totp] [--dry-run]",
+      summary: "store a site's username, password, optional TOTP secret and extra fields (asked, or on stdin)",
+      synopsis:
+        "<identity> <site> --url <sign-in page> [--url <url>]... [--username-stdin] [--totp] [--field <name>]... [--dry-run]",
 
       flags: flagsOf(ADD_FLAGS),
       run: withModule((c, args, io) => add(c, args, io, input)),
@@ -510,6 +550,7 @@ export function vaultCommand(c: Ctx): Command {
     examples: [
       `${b} vault add work github --url https://github.com/login --totp`,
       `printf '%s\\n%s\\n' "$USERNAME" "$PASSWORD" | ${b} vault add work mail --url https://mail.example.com --username-stdin`,
+      `${b} vault add work app --url https://app.example.com/login --field pin --field profile`,
       `${b} vault list work`,
       `${b} vault list work --json`,
       `${b} vault submit work auto`,

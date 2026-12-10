@@ -17,7 +17,14 @@ const TOTP = "JBSWY3DPEHPK3PXP";
 interface Added {
   id: string;
   site: string;
-  input: { urls: string[]; username: string; password: string; totp?: string };
+  input: {
+    urls: string[];
+    username: string;
+    password: string;
+    totp?: string;
+    fields?: Record<string, string>;
+    choices?: string[];
+  };
 }
 
 /** The vault calls of turno-browser's API, recording what reaches them. */
@@ -38,6 +45,8 @@ function fakeModule(added: Added[], removed: string[], cleared: string[], order:
         origins: input.urls.map((u) => new URL(u).origin),
         password: true,
         totp: !!input.totp,
+        fields: Object.keys(input.fields ?? {}),
+        choices: input.choices ?? [],
         created: "c",
         updated: "u",
       };
@@ -51,6 +60,8 @@ function fakeModule(added: Added[], removed: string[], cleared: string[], order:
           origins: ["https://github.com"],
           password: true,
           totp: true,
+          fields: ["pin", "profile"],
+          choices: ["profile"],
           created: "c",
           updated: "u",
           stored: true,
@@ -156,6 +167,47 @@ describe("vault", () => {
     expect(io.errors.join("\n")).not.toMatch(/process list/);
   });
 
+  it("reads extra fields after the password and the TOTP secret, one line each, in the order given", async () => {
+    const { cmd, added } = setup({ stdin: async () => `alice\n${PASSWORD}\n${TOTP}\n4826-1937\nStaff profile\n` });
+    const io = fakeIo(sb.env);
+    const args = ["add", "work", "app", "--url", "https://app.example.com", "--username-stdin", "--totp"];
+    expect(await cmd.run([...args, "--field", "pin", "--field", "profile:choice"], io)).toBe(0);
+    const input = added[0]!.input;
+    expect(input.fields?.pin === "4826-1937" && input.fields?.profile === "Staff profile").toBe(true);
+    expect(input.choices).toEqual(["profile"]);
+    await expect(cmd.run([...args, "--field", "pin:hidden"], fakeIo(sb.env))).rejects.toThrow(
+      /--field pin:hidden: the kind after the name is secret \(the default\) or choice/,
+    );
+    expect(input.totp === TOTP && input.password === PASSWORD).toBe(true);
+    const out = printed(io);
+    expect(out).toMatch(/\(username, password, TOTP secret, pin, profile\)/);
+    expect(out).not.toContain("4826");
+    expect(out).not.toContain("Staff profile");
+  });
+
+  it("asks each extra field with a hidden prompt on a terminal, and refuses an empty one from a pipe", async () => {
+    const { cmd, added, asked } = setup({ isTty: () => true });
+    const io = fakeIo({ ...sb.env, TURNO_NO_INPUT: "0" });
+    expect(await cmd.run(["add", "work", "app", "--url", "https://app.example.com", "--field", "pin"], io)).toBe(0);
+    expect(asked).toEqual(["Username for app: ", "Password for app (input hidden): ", "pin for app (input hidden): "]);
+    expect(added[0]!.input.fields?.pin === PASSWORD).toBe(true);
+    const pipe = setup({ stdin: async () => `alice\n${PASSWORD}\n\n` });
+    const msg = await pipe.cmd
+      .run(
+        ["add", "work", "app", "--url", "https://app.example.com", "--username-stdin", "--field", "pin"],
+        fakeIo(sb.env),
+      )
+      .then(String, (e: Error) => e.message);
+    expect(msg).toMatch(/the field pin \(line 3 of stdin\) is empty/);
+    const twice = await pipe.cmd
+      .run(
+        ["add", "work", "app", "--url", "https://app.example.com", "--field", "pin", "--field", "pin"],
+        fakeIo(sb.env),
+      )
+      .then(String, (e: Error) => e.message);
+    expect(twice).toMatch(/--field pin is given twice/);
+  });
+
   it("still takes --username on argv, with a warning that other users can read it", async () => {
     const { cmd, added } = setup({ stdin: async () => `${PASSWORD}\n` });
     const io = fakeIo(sb.env);
@@ -233,7 +285,7 @@ describe("vault", () => {
     const io = fakeIo(sb.env);
     expect(await cmd.run(["list", "work"], io)).toBe(1);
     const text = io.lines.join("\n");
-    expect(text).toMatch(/github\s+password\+totp\s+https:\/\/github.com/);
+    expect(text).toMatch(/github\s+password\+totp\+pin\+profile:choice\s+https:\/\/github.com/);
     expect(text).toMatch(/mail .*MISSING from the secret store/);
     const json = fakeIo(sb.env);
     expect(await cmd.run(["list", "work", "--json"], json)).toBe(0);

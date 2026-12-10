@@ -70,6 +70,71 @@ describe("the credential vault", () => {
     expect(totp(cred.totp!, 0)).toMatch(/^\d{6}$/);
   });
 
+  it("keeps a site's extra named fields in the item, and only their names in the index", async () => {
+    const site = await vaultAdd(
+      "work",
+      "app",
+      {
+        urls: ["https://app.example.com/login"],
+        username: "alice",
+        password: PASSWORD,
+        fields: { pin: "4826-1937", profile: "Staff profile" },
+        choices: ["profile"],
+      },
+      opts(),
+    );
+    expect(site.fields).toEqual(["pin", "profile"]);
+    expect(site.choices).toEqual(["profile"]);
+    const index = readFileSync(vaultPath("work", sb.env), "utf8");
+    expect(index).not.toContain("4826");
+    expect(index).not.toContain("Staff profile");
+    const cred = await readCredential("work", "app", opts());
+    expect(cred.fields?.pin === "4826-1937" && cred.fields?.profile === "Staff profile").toBe(true);
+    expect((await vaultList("work", opts())).sites[0]!.fields).toEqual(["pin", "profile"]);
+    // A passkey added later keeps them.
+    await vaultAddPasskey("work", "app", passkey({ rpId: "app.example.com" }), opts());
+    expect((await readCredential("work", "app", opts())).fields?.pin === "4826-1937").toBe(true);
+    expect((await vaultList("work", opts())).sites[0]).toMatchObject({
+      fields: ["pin", "profile"],
+      choices: ["profile"],
+    });
+    // And the redactor of a recording, or of a server, hides them: a secret anywhere, like a
+    // password; a choice as a whole word, like a username.
+    const values = await vaultValues("work", opts());
+    expect(values.text("pin 4826-1937, Staff profile, x4826-1937, Staff profiles")).toBe(
+      "pin [vault: app secret pin], [vault: app profile], x[vault: app secret pin], Staff profiles",
+    );
+    expect(values.holds("4826-1937")).toBe(true);
+  });
+
+  it("refuses a field named like a built-in value, a bad name, an empty value and a ninth field", async () => {
+    const add = (fields: Record<string, string>) =>
+      vaultAdd("work", "app", { urls: ["https://app.example.com"], username: "a", password: PASSWORD, fields }, opts());
+    await expect(add({ password: "x" })).rejects.toThrow(/"password" is a built-in value/);
+    await expect(add({ "Account Code": "x" })).rejects.toThrow(/field name "Account Code"/);
+    await expect(add({ pin: "" })).rejects.toThrow(/the field pin is empty/);
+    await expect(add({ pin: "a\nb" })).rejects.toThrow(/the field pin has a line break/);
+    // A secret the redactor could not hide is refused; a short choice is not a secret.
+    await expect(add({ pin: "123" })).rejects.toThrow(/the field pin is a secret of fewer than 4 characters/);
+    await expect(
+      vaultAdd(
+        "work",
+        "app",
+        {
+          urls: ["https://app.example.com"],
+          username: "a",
+          password: PASSWORD,
+          fields: { pin: "1234" },
+          choices: ["x"],
+        },
+        opts(),
+      ),
+    ).rejects.toThrow(/the choice x is not one of the site's fields/);
+    const nine = Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`f${i}`, "value"]));
+    await expect(add(nine)).rejects.toThrow(/at most 8 fields/);
+    expect(fake.services()).toEqual([]);
+  });
+
   it("lists sites without reading a value, and says when an item went missing", async () => {
     await vaultAdd(
       "work",
