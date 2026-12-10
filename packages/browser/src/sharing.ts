@@ -97,6 +97,8 @@ export class TabSharing {
   private readonly openedBy = new WeakMap<Page, string>();
   /** The tabs each session opened, whether it still holds them or not (`ended: "close"`). */
   private readonly opened = new Map<string, Set<Page>>();
+  /** The closes of ended sessions' tabs still under way (`ended: "close"`). */
+  private readonly closing = new Set<Promise<void>>();
   /** Sessions whose call is `browser_tabs new`: the tab it ends on is one they opened. */
   private readonly opening = new Set<string>();
   private readonly watched = new WeakSet<Page>();
@@ -178,6 +180,9 @@ export class TabSharing {
   ): Promise<string | undefined> {
     const ctx = backendContext(view.backend);
     if (!ctx) return undefined;
+    // A tab that closes while a call reads the tab list fails the call: closes that began before it
+    // end first.
+    await Promise.all(this.closing);
     await ctx.ensureBrowserContext();
     this.prune(session);
     if (name === "browser_tabs") {
@@ -256,16 +261,21 @@ export class TabSharing {
     this.opening.delete(session);
     const opened = this.opened.get(session) ?? new Set<Page>();
     this.opened.delete(session);
-    if (this.options.policy.ended === "close")
+    if (this.options.policy.ended === "close") {
       // The tabs it opened, even those its locks let go of while it was idle, unless another
       // session took one since: checked right before each close. Never a tab the person opened.
-      for (const page of opened) {
-        if (page.isClosed() || this.openedBy.get(page) !== session) continue;
-        const holder = this.locks.holder(page);
-        if (holder !== undefined && holder !== session) continue;
-        if ((this.usedBy.get(page) ?? session) !== session) continue;
-        await page.close().catch(() => {});
-      }
+      const closes = (async () => {
+        for (const page of opened) {
+          if (page.isClosed() || this.openedBy.get(page) !== session) continue;
+          const holder = this.locks.holder(page);
+          if (holder !== undefined && holder !== session) continue;
+          if ((this.usedBy.get(page) ?? session) !== session) continue;
+          await page.close().catch(() => {});
+        }
+      })();
+      this.closing.add(closes);
+      await closes.finally(() => this.closing.delete(closes));
+    }
     await this.dropView(session);
   }
 
