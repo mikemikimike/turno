@@ -31,21 +31,21 @@ Usage:
       [--last-click true|false] [--side-panel true|false]
       [--keep-session-cookies true|false] [--permissions
       <name>=grant@<site>|deny|ask|default,...] [--sharing session|tabs]
-      [--tab-lock-wait <duration>] [--tab-lock-release <duration>] [--engine
-      chrome|lightpanda] [--attach auto|<dir>|<url>] [--record-flows true|false]
-      [--record-traces true|false] [--record-screenshots true|false]
-      [--record-max-size <size>] [--no-record] [--act] [--act-sampling
-      true|false] [--act-provider chat-completions] [--act-endpoint <url>]
-      [--act-model <name>] [--act-key keychain:<item>] [--act-max-steps <n>]
-      [--act-max-tokens <n>] [--act-timeout <duration>] [--no-act]
-      [--captcha-provider task-api] [--captcha-endpoint <url>] [--captcha-key
-      keychain:<item>] [--captcha-timeout <duration>] [--no-captcha] [--live
-      true|false|auto] [--live-wait <duration>] [--no-live] [--user-agent
-      coherent|auto|off] [--proxy-server <url>|off] [--proxy-username
-      <name|keychain:item>] [--proxy-password keychain:<item>] [--no-proxy]
-      [--policy-file <file>] [--allowed-domains <host,...>] [--disable
-      <feature,...>] [--auto-submit true|false] [--no-policy] [--browser
-      chrome|edge|brave|chromium|chrome-for-testing|<path>] [--force]
+      [--tab-lock-wait <duration>] [--tab-lock-release <duration>]
+      [--tab-lock-ended keep|close] [--engine chrome|lightpanda] [--attach
+      auto|<dir>|<url>] [--record-flows true|false] [--record-traces true|false]
+      [--record-screenshots true|false] [--record-max-size <size>] [--no-record]
+      [--act] [--act-sampling true|false] [--act-provider chat-completions]
+      [--act-endpoint <url>] [--act-model <name>] [--act-key keychain:<item>]
+      [--act-max-steps <n>] [--act-max-tokens <n>] [--act-timeout <duration>]
+      [--no-act] [--captcha-provider task-api] [--captcha-endpoint <url>]
+      [--captcha-key keychain:<item>] [--captcha-timeout <duration>]
+      [--no-captcha] [--live true|false|auto] [--live-wait <duration>]
+      [--no-live] [--user-agent coherent|auto|off] [--proxy-server <url>|off]
+      [--proxy-username <name|keychain:item>] [--proxy-password keychain:<item>]
+      [--no-proxy] [--policy-file <file>] [--allowed-domains <host,...>]
+      [--disable <feature,...>] [--auto-submit true|false] [--no-policy]
+      [--browser chrome|edge|brave|chromium|chrome-for-testing|<path>] [--force]
       [--dry-run] [--json]
                                 change a browser identity's identity.json:
                                 place, languages, health check, tabs, blocking,
@@ -138,21 +138,21 @@ Usage:
       [--last-click true|false] [--side-panel true|false]
       [--keep-session-cookies true|false] [--permissions
       <name>=grant@<site>|deny|ask|default,...] [--sharing session|tabs]
-      [--tab-lock-wait <duration>] [--tab-lock-release <duration>] [--engine
-      chrome|lightpanda] [--attach auto|<dir>|<url>] [--record-flows true|false]
-      [--record-traces true|false] [--record-screenshots true|false]
-      [--record-max-size <size>] [--no-record] [--act] [--act-sampling
-      true|false] [--act-provider chat-completions] [--act-endpoint <url>]
-      [--act-model <name>] [--act-key keychain:<item>] [--act-max-steps <n>]
-      [--act-max-tokens <n>] [--act-timeout <duration>] [--no-act]
-      [--captcha-provider task-api] [--captcha-endpoint <url>] [--captcha-key
-      keychain:<item>] [--captcha-timeout <duration>] [--no-captcha] [--live
-      true|false|auto] [--live-wait <duration>] [--no-live] [--user-agent
-      coherent|auto|off] [--proxy-server <url>|off] [--proxy-username
-      <name|keychain:item>] [--proxy-password keychain:<item>] [--no-proxy]
-      [--policy-file <file>] [--allowed-domains <host,...>] [--disable
-      <feature,...>] [--auto-submit true|false] [--no-policy] [--browser
-      chrome|edge|brave|chromium|chrome-for-testing|<path>] [--force]
+      [--tab-lock-wait <duration>] [--tab-lock-release <duration>]
+      [--tab-lock-ended keep|close] [--engine chrome|lightpanda] [--attach
+      auto|<dir>|<url>] [--record-flows true|false] [--record-traces true|false]
+      [--record-screenshots true|false] [--record-max-size <size>] [--no-record]
+      [--act] [--act-sampling true|false] [--act-provider chat-completions]
+      [--act-endpoint <url>] [--act-model <name>] [--act-key keychain:<item>]
+      [--act-max-steps <n>] [--act-max-tokens <n>] [--act-timeout <duration>]
+      [--no-act] [--captcha-provider task-api] [--captcha-endpoint <url>]
+      [--captcha-key keychain:<item>] [--captcha-timeout <duration>]
+      [--no-captcha] [--live true|false|auto] [--live-wait <duration>]
+      [--no-live] [--user-agent coherent|auto|off] [--proxy-server <url>|off]
+      [--proxy-username <name|keychain:item>] [--proxy-password keychain:<item>]
+      [--no-proxy] [--policy-file <file>] [--allowed-domains <host,...>]
+      [--disable <feature,...>] [--auto-submit true|false] [--no-policy]
+      [--browser chrome|edge|brave|chromium|chrome-for-testing|<path>] [--force]
       [--dry-run] [--json]
     change a browser identity's identity.json: place, languages, health check,
     tabs, blocking, cache
@@ -189,6 +189,8 @@ How the host runs this identity's Chrome (read at every Chrome start):
                                   holds, "0" (fail at once) to "10m" (default 10s)
   --tab-lock-release <duration>   with tabs: a session without calls lets go of its tabs after
                                   this, "0" (free between calls) to "24h" (default 5m)
+  --tab-lock-ended keep|close     with tabs: when a session ends, its tabs stay open ("keep",
+                                  default; no new session starts in them) or close
 
 Blocking alone keeps Chrome's own HTTP cache; the disk cache stands in for it when on.
 
