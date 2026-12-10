@@ -199,8 +199,8 @@ What it guards against:
   refused too, saying so. A filled document empties the fields that were filled as it is hidden
   or unloaded (whatever their type by then, in an open shadow root or in no form), so going back
   to it restores no value, and a filled document that comes back from the back/forward cache
-  holds the page again. A script's result is withheld when the page, or a tab near it, comes to
-  hold filled values while the script runs.
+  holds the page again. A script's result, or its error, is withheld when the page, or a tab
+  near it, comes to hold filled values while the script runs.
   `browser_run_code_unsafe`,
   which runs code in the server process, is refused for any identity that has vault
   credentials. A password goes only into `<input type="password">`, a username and a code only
@@ -244,10 +244,14 @@ What it does not guard against:
 - Anything running as your user can ask the secret store for the items, as it can for every
   other secret turno keeps (see out of scope).
 - Emptying the filled fields runs in the page: a script of the page, or one an agent put there
-  before the fill, can stop it or copy the values elsewhere first. Then only the hold stands
+  before the fill, can stop it or copy the values elsewhere first. Then the hold is what stands
   between the agent's scripts and the values (the refusal, and the result withheld when the
-  page comes to hold them during a call), and a password typed by a person in a step is guarded
-  the same way, by the hold.
+  page comes to hold them during a call), and only while the filled document lasts. When such a
+  page is not kept in the back/forward cache (it opened a window, or the browser dropped the
+  entry, which can happen under memory pressure), going back loads a new document that is not
+  held, and the browser may restore into it the text fields that were filled, such as the
+  username (not a password). A password typed by a person in a step is guarded the same way, by
+  the hold.
 - A script (`browser_evaluate`, `browser_evaluate_page`, `browser_run_code_unsafe`) can
   transform a cookie or token before returning it, a screenshot shows what the page shows, and a trace the agent starts with
   the devtools capability saves the network traffic, cookie headers included, to the workspace.

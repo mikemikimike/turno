@@ -264,6 +264,9 @@ export interface Host {
 /** Tells the client a long call is still at work: MCP progress, when the call asked for it. */
 type Progress = (elapsedMs: number, message: string) => void;
 
+/** Why a script tool may not run, or why its result may not leave (`scriptRisk`). */
+type ScriptRisk = "vault-code" | "unconfirmed" | "held" | "nearby" | "unreadable";
+
 /** Upstream joins the text parts of a result into one (`mergeTextParts`). */
 export function mergeTextParts(result: ToolResult): ToolResult {
   const content: ToolResult["content"] = [];
@@ -1716,9 +1719,7 @@ class SessionBackend extends EventEmitter implements ServerBackend {
           : {}),
       };
       const handled = await tool.handle(context, parsed.params);
-      const result =
-        (!handled.isError && scriptView ? await this.withheldScript(name, scriptView.backend, json) : undefined) ??
-        handled;
+      const result = (scriptView ? await this.withheldScript(name, scriptView.backend, json) : undefined) ?? handled;
       // A script may have read or set a session cookie or storage item: its value joins the
       // redactor before the result leaves, as after a stock call.
       if (SCRIPT_TOOLS.has(name) && browserContext)
@@ -1815,7 +1816,7 @@ class SessionBackend extends EventEmitter implements ServerBackend {
           (pending?.refused ? errorResult(pending.refused, json) : undefined) ??
           (launched.engine === "lightpanda" ? undefined : await coveredBeforeCall(page, name, args, json)) ??
           (await this.withCursor(running, name, page, () => backend.callTool(name, args, signal)));
-        if (!result.isError) result = (await this.withheldScript(name, backend, json)) ?? result;
+        result = (await this.withheldScript(name, backend, json)) ?? result;
         if (launched.userBrowser) {
           // A select of one of the person's tabs makes it one the agent works in, before the check below.
           result = userTabSelected(name, args, backend, governor, result, json, this.chosenUserTabs);
@@ -1914,7 +1915,7 @@ class SessionBackend extends EventEmitter implements ServerBackend {
                 ? undefined
                 : await coveredBeforeCall(acted, name, args, json)) ??
               (await this.withCursor(running, name, acted, () => backend.callTool(name, args, signal)));
-            if (!result.isError) result = (await this.withheldScript(name, backend, json)) ?? result;
+            result = (await this.withheldScript(name, backend, json)) ?? result;
             if (await closedOwnTab(acted, name, result)) result = await afterOwnClose(backend, args, false);
             void running.cursor?.end(tabs.current(), key);
             this.watch.follow(key, tabs.current());
@@ -2190,47 +2191,62 @@ class SessionBackend extends EventEmitter implements ServerBackend {
    * identity that has vault credentials at all.
    */
   /**
-   * After a script tool ran: the checks of `refuseScript` again, once the navigations made during
-   * the call are checked. A page that came to hold filled values while the script ran (a filled
-   * document coming back, here or in a tab near it) may be the one that answered it, so the
-   * result is withheld.
+   * After a script tool ran, whether it failed or not: the checks of `refuseScript` again, once
+   * the navigations made during the call are checked. A page that came to hold filled values
+   * while the script ran (a filled document coming back, here or in a tab near it) may be the one
+   * that answered it, so the result, or the error, is withheld.
    */
   private async withheldScript(
     name: string,
     backend: BrowserBackendInstance,
     json: boolean,
   ): Promise<ToolResult | undefined> {
-    if (!SCRIPT_TOOLS.has(name)) return undefined;
-    const late = await this.refuseScript(name, backend);
-    if (!late) return undefined;
-    return errorResult(
-      `The result of ${name} is withheld: while it ran, this page or a tab near it came to hold values browser_login filled from the vault, so the script may have read them. ${late.replace(/^\S+ is refused on this page( for now)?: /, "Now ")}`,
-      json,
-    );
+    const risk = await this.scriptRisk(name, backend);
+    if (!risk || risk === "vault-code") return undefined;
+    const why: Record<Exclude<ScriptRisk, "vault-code">, string> = {
+      held: "while it ran, this page came to hold values browser_login filled from the vault (a filled document came back), so its result may show them. Submit the form or navigate away before running a script here.",
+      unconfirmed:
+        "while it ran, this page changed document, and the new one did not answer in time to confirm it holds no values browser_login filled from the vault. Try again once the page has loaded.",
+      nearby:
+        "while it ran, a tab of the same site (or a page it opened) came to hold values browser_login filled from the vault, which a script here could read. Submit that form or navigate that tab away before running a script here.",
+      unreadable:
+        "when it ended, another tab held values browser_login filled from the vault, and turno could not read the security origin of this page or of that tab, so it cannot rule out that the script reached them. Try again once the pages have loaded.",
+    };
+    return errorResult(`${name} ran, but its result is withheld: ${why[risk]}`, json);
   }
 
   private async refuseScript(name: string, backend: BrowserBackendInstance): Promise<string | undefined> {
+    const risk = await this.scriptRisk(name, backend);
+    if (!risk) return undefined;
+    if (risk === "vault-code") {
+      const id = this.host.identity?.id;
+      return `${name} is refused for browser identity "${id}" because it has vault credentials: it runs code in the server process, which can read the secret store. Use the other browser tools, or an identity without a vault.`;
+    }
+    const why: Record<Exclude<ScriptRisk, "vault-code">, string> = {
+      unconfirmed:
+        "is refused on this page for now: it held values browser_login filled from the vault, and its document did not answer in time to confirm it is another one. Try again once the page has loaded.",
+      held: "is refused on this page: it holds values browser_login filled from the vault (or a password typed while recording or with the live view on). Submit the form or navigate away first.",
+      nearby:
+        "is refused on this page: another tab of the same site (or a page it opened) holds values browser_login filled from the vault, and a script here could read them through it. Submit that form or navigate that tab away first.",
+      unreadable:
+        "is refused on this page: another tab holds values browser_login filled from the vault, and turno could not read the security origin of this page or of that tab, so it cannot rule out that a script here reaches them. Try again once the pages have loaded, or submit that form or navigate that tab away first.",
+    };
+    return `${name} ${why[risk]}`;
+  }
+
+  /** What stands against running a script tool now on the current page of `backend`, if anything. */
+  private async scriptRisk(name: string, backend: BrowserBackendInstance): Promise<ScriptRisk | undefined> {
     if (!SCRIPT_TOOLS.has(name)) return undefined;
     const identity = this.host.identity;
-    if (name === "browser_run_code_unsafe" && identity && vaultHasSites(identity.id, identity.env)) {
-      return `${name} is refused for browser identity "${identity.id}" because it has vault credentials: it runs code in the server process, which can read the secret store. Use the other browser tools, or an identity without a vault.`;
-    }
+    if (name === "browser_run_code_unsafe" && identity && vaultHasSites(identity.id, identity.env)) return "vault-code";
     const page = backendContext(backend)?.currentTab()?.page;
     // The check of a held page's last navigation (did it load another document?) is done first.
     await this.host.guard.settled();
-    if (this.host.guard.unconfirmed(page)) {
-      return `${name} is refused on this page for now: it held values browser_login filled from the vault, and its document did not answer in time to confirm it is another one. Try again once the page has loaded.`;
-    }
-    if (this.host.guard.holds(page)) {
-      return `${name} is refused on this page: it holds values browser_login filled from the vault (or a password typed while recording or with the live view on). Submit the form or navigate away first.`;
-    }
+    if (this.host.guard.unconfirmed(page)) return "unconfirmed";
+    if (this.host.guard.holds(page)) return "held";
     const nearby = await this.host.guard.holdsNearby(page);
-    if (nearby === "same") {
-      return `${name} is refused on this page: another tab of the same site (or a page it opened) holds values browser_login filled from the vault, and a script here could read them through it. Submit that form or navigate that tab away first.`;
-    }
-    if (nearby === "unreadable") {
-      return `${name} is refused on this page: another tab holds values browser_login filled from the vault, and turno could not read the security origin of this page or of that tab, so it cannot rule out that a script here reaches them. Try again once the pages have loaded, or submit that form or navigate that tab away first.`;
-    }
+    if (nearby === "same") return "nearby";
+    if (nearby === "unreadable") return "unreadable";
     return undefined;
   }
 

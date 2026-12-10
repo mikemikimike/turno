@@ -171,8 +171,11 @@ again after the call), and the tool is refused on a page `browser_login` filled,
 any tab with a frame of the same security origin as one of that page's frames while the fill
 stands (a script there, an about:blank popup included, could reach the filled frame through
 `window.opener`), like `browser_evaluate`. A filled page empties the
-fields that were filled as it is hidden or unloaded, going back to it holds the page again, and
-a result is withheld when the page comes to hold filled values while the function runs. An [identity policy](/docs/browser/policy) that lists `evaluate` turns both
+fields that were filled as it is hidden or unloaded, going back to it from the back/forward
+cache holds the page again, and a result, or an error, is withheld when the page comes to hold
+filled values while the function runs. A page that stops the emptying is protected only by the
+hold: if it is not kept in that cache, going back loads a new document that is not held, and
+the browser may restore the username into it (not a password). An [identity policy](/docs/browser/policy) that lists `evaluate` turns both
 off. Any other value of the variable than `on` or `off` stops the server with an error.
 
 ## From the shell
