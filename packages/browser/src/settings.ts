@@ -457,7 +457,7 @@ function browserProblems(v: Record<string, unknown>, out: string[]): void {
     out.push('sharing must be "tabs" (the default, each agent session in its own tabs) or "session" (one at a time)');
   if (v.cursor !== undefined && !(CURSOR_MODES as readonly unknown[]).includes(v.cursor))
     out.push('cursor must be "auto" (the default, when the browser can be seen), "on" or "off"');
-  for (const key of [...FORMAT_14_KEYS, ...FORMAT_15_KEYS])
+  for (const key of [...FORMAT_14_KEYS, "keepSessionCookies"] as const)
     if (v[key] !== undefined && typeof v[key] !== "boolean") out.push(`${key} must be true or false`);
   out.push(...permissionProblems(v.permissions));
   if (v.resources !== undefined && !(RESOURCE_MODES as readonly unknown[]).includes(v.resources))

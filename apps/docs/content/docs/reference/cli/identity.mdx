@@ -29,7 +29,8 @@ Usage:
       [--cache-max-size <size>] [--no-cache] [--humanize
       auto|off|light|full|adaptive] [--cursor auto|on|off] [--notify true|false]
       [--last-click true|false] [--side-panel true|false]
-      [--keep-session-cookies true|false] [--sharing session|tabs]
+      [--keep-session-cookies true|false] [--permissions
+      <name>=grant@<site>|deny|ask|default,...] [--sharing session|tabs]
       [--tab-lock-wait <duration>] [--tab-lock-release <duration>] [--engine
       chrome|lightpanda] [--attach auto|<dir>|<url>] [--record-flows true|false]
       [--record-traces true|false] [--record-screenshots true|false]
@@ -135,7 +136,8 @@ Usage:
       [--cache-max-size <size>] [--no-cache] [--humanize
       auto|off|light|full|adaptive] [--cursor auto|on|off] [--notify true|false]
       [--last-click true|false] [--side-panel true|false]
-      [--keep-session-cookies true|false] [--sharing session|tabs]
+      [--keep-session-cookies true|false] [--permissions
+      <name>=grant@<site>|deny|ask|default,...] [--sharing session|tabs]
       [--tab-lock-wait <duration>] [--tab-lock-release <duration>] [--engine
       chrome|lightpanda] [--attach auto|<dir>|<url>] [--record-flows true|false]
       [--record-traces true|false] [--record-screenshots true|false]
@@ -226,6 +228,16 @@ Sign-in:
                                   use such a session; "keychain": "system" in identity.json ties
                                   it to the system's store. false (default): Chrome drops them on exit, as
                                   a fresh Chrome does. turno browser show says when a sign-in uses them
+
+What the identity's sites may use without asking:
+  --permissions <name>=<state>,...
+                                  notifications, geolocation, clipboard, camera, microphone or
+                                  midi, each deny or ask for every site, or grant@<site> for one
+                                  site (repeat it for more, as geolocation=grant@https://a.example):
+                                  deny answers a site's request at once, where a Chrome window
+                                  would wait for a person to answer its prompt; ask brings that
+                                  prompt back. default leaves a name to the profile again, and
+                                  default alone all of them. Not with --attach or another engine
 
 Which engine runs this identity (all off by default):
   --engine lightpanda             read mode: Lightpanda instead of Chrome, for reading pages;
