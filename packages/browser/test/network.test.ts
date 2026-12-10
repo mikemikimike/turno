@@ -571,4 +571,48 @@ describe("the chrome engine's network launch options", () => {
     expect(out.proxy).toEqual({ server: "http://p.example.com:8080" });
     expect(out.args).toEqual(["--force-webrtc-ip-handling-policy=disable_non_proxied_udp"]);
   });
+
+  it("sends Chrome's own component downloads through the proxy, around it, or nowhere", async () => {
+    const proxy = { server: "http://p.example.com:8080" };
+    const launch = (componentUpdates?: "proxy" | "direct" | "off", p: typeof proxy | null = proxy) =>
+      chromeNetwork(settingsOf({ ...(p ? { proxy: p } : {}), componentUpdates }), config({}), sb.env, () => {});
+    // The default and "proxy": nothing changes.
+    for (const mode of [undefined, "proxy"] as const) {
+      const out = await launch(mode);
+      expect(out.proxy).toEqual(proxy);
+      expect(out.args).not.toContain("--disable-component-update");
+    }
+    // "direct": the updater's hosts go around the proxy.
+    const direct = await launch("direct");
+    expect(direct.proxy).toEqual({
+      ...proxy,
+      bypass: "update.googleapis.com,*.gvt1.com,dl.google.com,*.dl.google.com",
+    });
+    expect(direct.args).not.toContain("--disable-component-update");
+    // "off": no updater, with or without a proxy.
+    for (const p of [proxy, null]) {
+      const off = await launch("off", p);
+      expect(off.args).toContain("--disable-component-update");
+      expect(off.proxy).toEqual(p ?? undefined);
+    }
+  });
+
+  it("writes componentUpdates as format 15 and refuses what it cannot do", () => {
+    const s = writeIdentitySettings("cu", { componentUpdates: "off" }, sb.env);
+    expect(s).toMatchObject({ version: 15, componentUpdates: "off" });
+    expect(readIdentitySettings("cu", sb.env)?.componentUpdates).toBe("off");
+    const refused = (settings: Partial<IdentitySettings>, message: RegExp) =>
+      expect(() => writeIdentitySettings("cu2", settings as IdentitySettings, sb.env)).toThrow(message);
+    refused({ componentUpdates: "sometimes" as "off" }, /componentUpdates must be "proxy"/);
+    refused({ componentUpdates: "direct" }, /goes around a proxy of the identity's own/);
+    refused({ componentUpdates: "off", attach: "auto" }, /componentUpdates does not go with attach/);
+    refused({ componentUpdates: "off", engine: "camoufox" }, /componentUpdates does not go with engine "camoufox"/);
+    expect(
+      writeIdentitySettings(
+        "cu3",
+        { componentUpdates: "direct", proxy: { server: "http://p.example.com:8080" } },
+        sb.env,
+      ).componentUpdates,
+    ).toBe("direct");
+  });
 });

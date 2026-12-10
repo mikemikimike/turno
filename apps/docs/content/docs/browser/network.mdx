@@ -120,6 +120,31 @@ All of the identity's traffic goes through the proxy, `turno-browser login` incl
 sees one network for both. WebRTC is limited to the proxy too, so a page cannot learn your own
 address that way. Sites see the proxy's address, and its operator sees where you go.
 
+### Chrome's own downloads
+
+A fresh profile downloads Chrome's components in its first minutes: the DRM module, certificate
+revocation lists, models and other parts Chrome updates on its own, from `update.googleapis.com`
+and Google's download hosts (`*.gvt1.com`, `dl.google.com`). In a measurement through a proxy,
+headless Chrome on a fresh profile pulled 21 MB from `edgedl.me.gvt1.com` in 90 seconds, which a
+metered proxy bills like any page. `componentUpdates` (format 15) says where they go:
+
+```sh
+turno-browser set school --component-updates direct   # around the identity's proxy
+turno-browser set school --component-updates off      # none at all
+turno-browser set school --component-updates proxy    # through it, the default
+```
+
+- `"proxy"` (the default): through the identity's proxy, like the rest of its traffic.
+- `"direct"`: those hosts go around the proxy (Chrome's proxy bypass list), straight from your
+  own network. Only with a proxy of the identity's own. A page's request to one of those hosts
+  goes direct too: Google's servers then see your own address for it, not the proxy's.
+- `"off"`: Chrome starts with `--disable-component-update` and fetches none. What the components
+  bring stays as the profile has it: a fresh profile then has no DRM module, so a page that plays
+  protected video (and a check that looks for it) finds none.
+
+Attach mode keeps your own Chrome's updates, and Camoufox and Lightpanda have no component
+updater, so `"direct"` and `"off"` are refused there.
+
 ### The system's proxy
 
 turno passes Chrome no proxy switch unless the identity or the server sets one, so Chrome reads the operating system's proxy settings on its own, PAC files and auto discovery included. turno reads the same settings only to say which proxy that is: `turno-browser show` and `status` name it (`proxy: on (auto: the system's: http://proxy.example.com:8080 (macOS network settings))`).

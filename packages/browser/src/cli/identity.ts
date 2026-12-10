@@ -150,6 +150,8 @@ export const SETTINGS_FLAGS: FlagSpec = {
   "proxy-username": { type: "string" },
   "proxy-password": { type: "string" },
   "no-proxy": { type: "boolean" },
+  // Chrome's own component downloads (format 15): proxy, direct or off.
+  "component-updates": { type: "string" },
   // The agent cursor (format 12): auto, on or off.
   cursor: { type: "string" },
   // Notifications and the last click (format 14): true or false.
@@ -221,6 +223,7 @@ const KEY_FLAGS: readonly (readonly [string, string])[] = [
   ["proxy.server", "--proxy-server"],
   ["proxy.username", "--proxy-username"],
   ["proxy.password", "--proxy-password"],
+  ["componentUpdates", "--component-updates"],
 ];
 
 const TABS_MAX_PROBLEM = "--tabs-max must be a whole number from 0 (no cap) to 100";
@@ -430,6 +433,9 @@ function networkPatch(
   } else if (given) {
     patch.proxy = mergeGroup<ProxySettings>(current?.proxy || undefined, parts);
   }
+  // Checked by the package.
+  const components = value("component-updates");
+  if (components !== undefined) patch.componentUpdates = components as IdentitySettings["componentUpdates"] | null;
 }
 
 /** The format 2 keys of the patch: tabs, backgroundThrottling, settle, block and cache. */
@@ -856,6 +862,9 @@ export function show(c: Ctx, id: string, args: string[], io: Io): number {
     if (settings.userAgent === false) rows.push(["user agent", "Chrome's own, never pinned (off)"]);
     if (settings.locale === false) rows.push(["locale", "Chrome's own (off)"]);
     if (settings.proxy) rows.push(["proxy", describeProxy(settings.proxy)]);
+    if (settings.componentUpdates === "direct")
+      rows.push(["component updates", "around the proxy, straight from Chrome (direct)"]);
+    if (settings.componentUpdates === "off") rows.push(["component updates", "off"]);
     if (settings.attach !== undefined) rows.push(["engine", `attach to your Chrome (${settings.attach})`]);
     const recorded = describeRecord(settings.record);
     if (recorded) rows.push(["recording", recorded]);
@@ -930,7 +939,7 @@ export const SET_SYNOPSIS =
   "[--engine chrome|lightpanda] [--attach auto|<dir>|<url>] [--record-flows true|false] [--record-traces true|false] [--record-screenshots true|false] [--record-max-size <size>] [--no-record] " +
   "[--act] [--act-sampling true|false] [--act-provider chat-completions] [--act-endpoint <url>] [--act-model <name>] [--act-key keychain:<item>] [--act-max-steps <n>] [--act-max-tokens <n>] [--act-timeout <duration>] [--no-act] " +
   "[--captcha-provider task-api] [--captcha-endpoint <url>] [--captcha-key keychain:<item>] [--captcha-timeout <duration>] [--no-captcha] [--live true|false|auto] [--live-wait <duration>] [--no-live] " +
-  "[--user-agent coherent|auto|off] [--proxy-server <url>|off] [--proxy-username <name|keychain:item>] [--proxy-password keychain:<item>] [--no-proxy] " +
+  "[--user-agent coherent|auto|off] [--proxy-server <url>|off] [--proxy-username <name|keychain:item>] [--proxy-password keychain:<item>] [--no-proxy] [--component-updates proxy|direct|off] " +
   "[--policy-file <file>] [--allowed-domains <host,...>] [--disable <feature,...>] [--auto-submit true|false] [--no-policy] [--browser chrome|edge|brave|chromium|chrome-for-testing|<path>] [--force] [--dry-run] [--json]";
 
 /** More help for `set`: what each tuning flag writes to identity.json, with the host's command names. */
@@ -1084,6 +1093,13 @@ Network and user agent (for your own accounts and sites you may automate):
   --proxy-username <name>         the proxy user name, or keychain:<item>
   --proxy-password keychain:<item> the password, only from the secret store (${n.secretStore ?? n.secretSet("<item>")})
   --no-proxy                      remove the proxy (Chrome follows the system's)
+  --component-updates proxy|direct|off
+                                  Chrome's own component downloads (10-20 MB on a fresh
+                                  profile). proxy (default): through the identity's proxy like
+                                  the rest. direct: around it (a page's request to those hosts
+                                  goes direct too). off: none, so what they bring (the DRM
+                                  module, certificate revocation lists) stays as the profile has
+                                  it
 
 What the identity may do (a policy; only this command writes it, no agent tool can):
   --policy-file <file>            the whole policy from a JSON file, like

@@ -113,7 +113,7 @@ turno-browser set school --user-agent off --locale off --health off
 turno-browser set school --live "" --user-agent ""
 ```
 
-`"auto"` (for `live.enabled`, `resources`, `humanize.level` and `userAgent`) says the same as leaving the key out. A file with an `auto` or `false` value, or with `notify`, `lastClick` or `sidePanel` set, is written as format 14, which an older turno-browser refuses with "update turno-browser" instead of guessing. A file with `keepSessionCookies` set is written as format 15.
+`"auto"` (for `live.enabled`, `resources`, `humanize.level` and `userAgent`) says the same as leaving the key out. A file with an `auto` or `false` value, or with `notify`, `lastClick` or `sidePanel` set, is written as format 14, which an older turno-browser refuses with "update turno-browser" instead of guessing. A file with `keepSessionCookies` or `componentUpdates` set is written as format 15.
 
 Some features stay one step away: resource blocking and the own HTTP cache (`--block-*`, `--cache`), `--allow-http-identity`, and the [engines](/docs/browser/engines) other than Chrome. `turno-browser add` offers Camoufox and Lightpanda when they are installed, and attach mode, but never switches an identity on its own. Others turn on by themselves when they can work: [natural language actions](/docs/browser/natural-language-and-captchas) when a model can answer them (MCP sampling, an API key in the environment, or the Claude Code or Codex CLI), captcha solving when a solver key is configured, the `storage` tools with session values masked, and the system's proxy when the identity has none of its own.
 

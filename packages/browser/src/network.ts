@@ -1,5 +1,6 @@
 import { type SecretStore, secretStore } from "turno-core/secrets";
 import { names } from "./names.js";
+import type { ComponentUpdateMode } from "./settings.js";
 
 /**
  * Opt-in network and user agent settings of an identity (identity.json format 11), both off by
@@ -146,6 +147,8 @@ export function networkEngineClash(
 /** A proxy ready for Playwright's `proxy` launch option. */
 export interface ResolvedProxy {
   server: string;
+  /** Hosts Chrome reaches directly, around the proxy (`--proxy-bypass-list`). */
+  bypass?: string;
   username?: string;
   password?: string;
 }
@@ -200,6 +203,32 @@ export async function resolveProxy(
 export const CHROME_PROXY_ARGS: readonly string[] = Object.freeze([
   "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
 ]);
+
+/**
+ * The hosts Chrome's component updater asks and downloads from: its update service and Google's
+ * download hosts. A fresh profile pulls 10-20 MB from them in its first minutes (measured 21 MB
+ * from `edgedl.me.gvt1.com` in 90 seconds), which a metered proxy bills like any page.
+ */
+const COMPONENT_HOSTS: readonly string[] = Object.freeze([
+  "update.googleapis.com",
+  "*.gvt1.com",
+  "dl.google.com",
+  "*.dl.google.com",
+]);
+
+/**
+ * What `componentUpdates` changes at launch: `"off"` stops the component updater
+ * (`--disable-component-update`); `"direct"` sends its hosts around the proxy, so a page's
+ * request to one of them goes direct too.
+ */
+export function componentUpdates(
+  mode: ComponentUpdateMode | undefined,
+  proxy: ResolvedProxy | undefined,
+): { args: string[]; proxy: ResolvedProxy | undefined } {
+  if (mode === "off") return { args: ["--disable-component-update"], proxy };
+  if (mode === "direct" && proxy) return { args: [], proxy: { ...proxy, bypass: COMPONENT_HOSTS.join(",") } };
+  return { args: [], proxy };
+}
 
 /** The same for Firefox (Camoufox): ICE candidates only through the proxy. */
 export const FIREFOX_PROXY_PREFS: Readonly<Record<string, boolean>> = Object.freeze({

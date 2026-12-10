@@ -94,6 +94,9 @@ import { parseDuration, parseSize } from "./units.js";
  *   `{ "notifications": "deny", "geolocation": { "grant": ["https://maps.example"] } }`: `deny` or
  *   `ask` for every site, or a grant for the sites named, per name
  *   (`permissions.ts`). A name left out stays as the profile has it.
+ * - `componentUpdates` (format 15): where Chrome's own component downloads go (`network.ts`):
+ *   `"proxy"` (the default) through the identity's proxy like the rest, `"direct"` around it, or
+ *   `"off"`, none. A fresh profile downloads 10-20 MB of them.
  * - `tabLocks.ended` (format 15): with `"sharing": "tabs"`, what happens to a session's tabs when
  *   mcpd says it ended: `"keep"` (the default) leaves them open, `"close"` closes them.
  *
@@ -176,7 +179,11 @@ const FORMAT_13_KEYS = ["resources", "policy", "browser"] as const;
 const FORMAT_14_KEYS = ["notify", "lastClick", "sidePanel"] as const;
 
 /** The keys format 15 added. */
-const FORMAT_15_KEYS = ["keepSessionCookies", "permissions"] as const;
+const FORMAT_15_KEYS = ["keepSessionCookies", "permissions", "componentUpdates"] as const;
+
+/** The values of `componentUpdates` (`network.ts`). */
+const COMPONENT_UPDATE_MODES = ["proxy", "direct", "off"] as const;
+export type ComponentUpdateMode = (typeof COMPONENT_UPDATE_MODES)[number];
 
 /**
  * The values of `resources`: the defaults, the low-resource preset (`tuning.ts`), or `"auto"`
@@ -323,6 +330,8 @@ export interface IdentitySettings {
   keepSessionCookies?: boolean;
   /** What the identity's sites may use without asking (`permissions.ts`); unset, the profile decides. */
   permissions?: Permissions;
+  /** Where Chrome's own component downloads go (`network.ts`); `"proxy"` by default. */
+  componentUpdates?: ComponentUpdateMode;
   /** ISO dates. */
   created: string;
   updated: string;
@@ -465,6 +474,12 @@ function browserProblems(v: Record<string, unknown>, out: string[]): void {
   for (const key of [...FORMAT_14_KEYS, "keepSessionCookies"] as const)
     if (v[key] !== undefined && typeof v[key] !== "boolean") out.push(`${key} must be true or false`);
   out.push(...permissionProblems(v.permissions));
+  if (v.componentUpdates !== undefined && !(COMPONENT_UPDATE_MODES as readonly unknown[]).includes(v.componentUpdates))
+    out.push(
+      'componentUpdates must be "proxy" (the default, through the identity\'s proxy), "direct" (around it) or "off"',
+    );
+  else if (v.componentUpdates === "direct" && (v.proxy === undefined || v.proxy === false))
+    out.push('componentUpdates "direct" goes around a proxy of the identity\'s own: set proxy, or use "off"');
   if (v.resources !== undefined && !(RESOURCE_MODES as readonly unknown[]).includes(v.resources))
     out.push(
       'resources must be "auto" (the default: the low-resource preset while memory is short), "normal" or "low"',
@@ -554,6 +569,14 @@ function engineProblems(v: Record<string, unknown>, out: string[]): void {
     out.push("keepSessionCookies does not go with attach: your own Chrome keeps its cookies as you set it");
   else if (v.keepSessionCookies === true && (v.engine === "lightpanda" || v.engine === "camoufox"))
     out.push(`keepSessionCookies does not go with engine "${v.engine}": it is Chrome's session restore`);
+  if (v.componentUpdates !== undefined && v.componentUpdates !== "proxy" && v.attach !== undefined)
+    out.push("componentUpdates does not go with attach: your own Chrome updates its components as you set it");
+  else if (
+    v.componentUpdates !== undefined &&
+    v.componentUpdates !== "proxy" &&
+    (v.engine === "lightpanda" || v.engine === "camoufox")
+  )
+    out.push(`componentUpdates does not go with engine "${v.engine}": it is Chrome's component updater`);
   if (v.permissions !== undefined && v.attach !== undefined)
     out.push("permissions does not go with attach: your own Chrome keeps the permissions you gave it");
   else if (v.permissions !== undefined && (v.engine === "lightpanda" || v.engine === "camoufox"))
