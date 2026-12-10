@@ -17,7 +17,7 @@ export interface ProbeFrame {
  */
 
 /** How long a child frame has to answer a trivial script. */
-const FRAME_ANSWER_MS = 1_000;
+export const FRAME_ANSWER_MS = 1_000;
 
 /**
  * The probe still waiting for each frame, and when it was sent: a silent frame is asked once, not

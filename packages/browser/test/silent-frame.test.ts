@@ -172,6 +172,7 @@ describe.skipIf(reason)(`the MCP server on such a page${reason ? ` (skipped: ${r
     expect(snap.error).toBe(false);
     expect(snap.ms).toBeLessThan(10_000);
     expect(snap.text).toContain("### Frames");
+    expect(snap.text).toContain("did not answer within 1 s");
     expect(snap.text).toContain(web.frame);
     expect(snap.text).not.toContain("hunter2");
     const click = await timed(client, "browser_click", { target: "#go", element: "Quote" });

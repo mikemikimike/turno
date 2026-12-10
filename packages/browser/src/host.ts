@@ -8,7 +8,7 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { BrowserContext, Frame, Page } from "patchright-core";
-import { boundSnapshots, frameName } from "./frame-answer.js";
+import { FRAME_ANSWER_MS, boundSnapshots, frameName } from "./frame-answer.js";
 import { type PressureLevel, type PressureProbe, memoryPressureProbe } from "turno-core/memory";
 import type { SecretStore } from "turno-core/secrets";
 import { CallToolRequestSchema, type CallToolResult, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -1286,7 +1286,8 @@ class SessionBackend extends EventEmitter implements ServerBackend {
     if (!page || !names?.size) return undefined;
     this.silentFrames.delete(page);
     const list = [...names].slice(0, 5).map((n) => `- ${n}`);
-    return `A frame on this page does not answer (its script runs without a pause), so its content is left out of the snapshot and its fields are not read:\n${list.join("\n")}`;
+    // Only what turno saw: a frame busy for a while and one that never answers look the same here.
+    return `A frame on this page did not answer within ${FRAME_ANSWER_MS / 1000} s, so its content is left out of the snapshot and its fields are not read:\n${list.join("\n")}`;
   }
 
   private noteFields(page: Page, fields: readonly PageField[]): void {
