@@ -48,8 +48,8 @@ const POLICY_FEATURES = {
   passkey: { tools: ["browser_passkey_register"] },
   /** Attach mode: the user's own Chrome. */
   attach: { tools: [], setting: "attach" },
-  /** Scripts in the page. */
-  evaluate: { tools: ["browser_evaluate"] },
+  /** Scripts in the page, in its isolated context and in its own. */
+  evaluate: { tools: ["browser_evaluate", "browser_evaluate_page"] },
   /** Code in the server process; off under any policy. */
   run_code: { tools: ["browser_run_code_unsafe"] },
   /** Cookies, localStorage, sessionStorage and the storage state file (the `storage` capability). */

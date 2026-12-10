@@ -74,6 +74,7 @@ import { type LastClick, classifyClick, clickTargetOf, lastClickRefusal } from "
 import { Notifier, RunWatch, notifyOffByEnv } from "./notify.js";
 import { MemoryWatch } from "./memory.js";
 import { PageActivity } from "./page-activity.js";
+import { pageScriptsOn } from "./page-script-tool.js";
 import { names } from "./names.js";
 import { NETWORK_TOOLS, redactNetworkText } from "./network-redact.js";
 import { type PasskeyNote, type PasskeyProbe, PasskeyWatch, createPasskeyProbe } from "./passkey.js";
@@ -1630,6 +1631,8 @@ class SessionBackend extends EventEmitter implements ServerBackend {
     let devtools: (() => string | undefined) | undefined;
     let authenticators: VaultAuthenticators | undefined;
     let unchosenNow: (() => { page: Page; index: number } | undefined) | undefined;
+    // The session's view, for a script tool's checks on its current page (`refuseScript`).
+    let scriptView: SessionView | undefined;
     if (tool.browser !== false) {
       const running = await this.browser();
       // Attach mode: a turno tool acts on the current page (browser_login fills it, a captcha is
@@ -1665,6 +1668,7 @@ class SessionBackend extends EventEmitter implements ServerBackend {
         shared = { sharing: running.sharing, view, key };
       }
       const { backend, governor } = running;
+      scriptView = view;
       const unchosenTab = () => unchosenUserTab(backend, governor, this.chosenUserTabs);
       if (running.launched.userBrowser) unchosenNow = unchosenTab;
       stock = this.stockAccess(view, signal, session, unchosenNow ? () => unchosenTab() !== undefined : undefined);
@@ -1677,6 +1681,8 @@ class SessionBackend extends EventEmitter implements ServerBackend {
     const recorder = this.recorderFor(session);
     const secretHook = this.secretHook(recording);
     try {
+      const scriptRefused = scriptView ? await this.refuseScript(name, scriptView.backend) : undefined;
+      if (scriptRefused) return errorResult(scriptRefused, json);
       await recording?.beforeCall();
       const context = {
         config: this.host.config,
@@ -1710,6 +1716,10 @@ class SessionBackend extends EventEmitter implements ServerBackend {
           : {}),
       };
       const result = await tool.handle(context, parsed.params);
+      // A script may have read or set a session cookie or storage item: its value joins the
+      // redactor before the result leaves, as after a stock call.
+      if (SCRIPT_TOOLS.has(name) && browserContext)
+        await this.host.storage.refresh(browserContext, stock?.currentPage());
       if (stock) this.watch.follow(session ?? DIRECT_SESSION, stock.currentPage());
       if (name === "browser_login") {
         if (!result.isError) {
@@ -1758,7 +1768,7 @@ class SessionBackend extends EventEmitter implements ServerBackend {
     const endCall = idle?.begin();
     const { backend, config } = running;
     const refused =
-      this.refuseScript(name, backend) ??
+      (await this.refuseScript(name, backend)) ??
       (launched.userBrowser
         ? (refuseUserTabClose(name, args, backend, governor) ??
           refuseUnchosenUserTab(name, backend, governor, this.chosenUserTabs))
@@ -1869,7 +1879,7 @@ class SessionBackend extends EventEmitter implements ServerBackend {
       if (refused) result = errorResult(refused, json);
       else if (name === "browser_close") result = await sharing.close(key);
       else {
-        const why = this.refuseScript(name, backend);
+        const why = await this.refuseScript(name, backend);
         if (why) result = errorResult(why, json);
         else {
           const snapshot = config.snapshot ?? {};
@@ -2169,18 +2179,29 @@ class SessionBackend extends EventEmitter implements ServerBackend {
 
   /**
    * The script tools near the vault: `browser_evaluate` and `browser_run_code_unsafe`
-   * are refused on a page browser_login filled, until it navigates; `browser_run_code_unsafe`
+   * are refused on a page browser_login filled, until it navigates, and on a page of the same
+   * origin in another tab, which could reach it; `browser_run_code_unsafe`
    * runs code in this process, which can read the secret store, so it is refused for an
    * identity that has vault credentials at all.
    */
-  private refuseScript(name: string, backend: BrowserBackendInstance): string | undefined {
+  private async refuseScript(name: string, backend: BrowserBackendInstance): Promise<string | undefined> {
     if (!SCRIPT_TOOLS.has(name)) return undefined;
     const identity = this.host.identity;
     if (name === "browser_run_code_unsafe" && identity && vaultHasSites(identity.id, identity.env)) {
       return `${name} is refused for browser identity "${identity.id}" because it has vault credentials: it runs code in the server process, which can read the secret store. Use the other browser tools, or an identity without a vault.`;
     }
-    if (this.host.guard.holds(backendContext(backend)?.currentTab()?.page)) {
+    const page = backendContext(backend)?.currentTab()?.page;
+    // The check of a held page's last navigation (did it load another document?) is done first.
+    await this.host.guard.settled();
+    if (this.host.guard.holds(page)) {
       return `${name} is refused on this page: it holds values browser_login filled from the vault (or a password typed while recording or with the live view on). Submit the form or navigate away first.`;
+    }
+    const nearby = await this.host.guard.holdsNearby(page);
+    if (nearby === "same") {
+      return `${name} is refused on this page: another tab of the same site (or a page it opened) holds values browser_login filled from the vault, and a script here could read them through it. Submit that form or navigate that tab away first.`;
+    }
+    if (nearby === "unreadable") {
+      return `${name} is refused on this page: another tab holds values browser_login filled from the vault, and turno could not read the security origin of this page or of that tab, so it cannot rule out that a script here reaches them. Try again once the pages have loaded, or submit that form or navigate that tab away first.`;
     }
     return undefined;
   }
@@ -2797,9 +2818,11 @@ export function createHost(options: HostOptions): Host {
   const actKey = atStart?.act as ActKey;
   const actOn = (sampling: boolean) => !!actFallback && actListed(actKey, actFallback, sampling);
   const captcha = identityEnv ? resolveCaptchaSource(atStart?.captcha, identityEnv) : undefined;
+  // Scripts in the page's own context: only when the environment asks for them (a bad value fails here).
+  const pageScripts = pageScriptsOn(identityEnv ?? process.env);
   const turnoTools = [
     ...(options.turnoTools ?? TURNO_TOOLS),
-    ...optInTools({ act: actOn(true), captcha: !!captcha && captcha.kind !== "none" }),
+    ...optInTools({ act: actOn(true), captcha: !!captcha && captcha.kind !== "none", pageScripts }),
   ].filter((t) => !disabled.has(t.schema.name));
   checkTurnoTools(turnoTools, tools.browserTools);
   const turno = new Map(turnoTools.map((t) => [t.schema.name, t]));

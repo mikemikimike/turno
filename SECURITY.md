@@ -190,8 +190,15 @@ What it guards against:
   (https only; http only on localhost). `browser_login` refuses unless the current page is on
   one of them, and fills only frames of those origins, so a page that tricks the model into
   calling it gets nothing.
-- **Being read back by script.** On a page `browser_login` filled, `browser_evaluate` and
-  `browser_run_code_unsafe` are refused until the page navigates; `browser_run_code_unsafe`,
+- **Being read back by script.** On a page `browser_login` filled, `browser_evaluate`,
+  `browser_evaluate_page` and `browser_run_code_unsafe` are refused until the page loads another
+  document (an in-page anchor or the history API keeps it held), and so are they on any tab of
+  that browser with a frame of the same security origin as one of the filled page's frames
+  (`self.origin`, so an about:blank popup counts with its opener's), which could reach the
+  filled frame (`window.opener`, a named window); when an origin cannot be read, the call is
+  refused too, saying so. A filled document that goes into the back/forward cache empties its
+  filled fields as it is hidden, so going back to it restores no value for a script to read.
+  `browser_run_code_unsafe`,
   which runs code in the server process, is refused for any identity that has vault
   credentials. A password goes only into `<input type="password">`, a username and a code only
   into text inputs, also when the model names the field.
@@ -233,8 +240,8 @@ What it does not guard against:
   an honest model, not against a model or a page set on extracting a secret.
 - Anything running as your user can ask the secret store for the items, as it can for every
   other secret turno keeps (see out of scope).
-- A script (`browser_evaluate`, `browser_run_code_unsafe`) can transform a cookie or token
-  before returning it, a screenshot shows what the page shows, and a trace the agent starts with
+- A script (`browser_evaluate`, `browser_evaluate_page`, `browser_run_code_unsafe`) can
+  transform a cookie or token before returning it, a screenshot shows what the page shows, and a trace the agent starts with
   the devtools capability saves the network traffic, cookie headers included, to the workspace.
   An identity policy can turn `storage`, `evaluate` and `run_code` off.
 

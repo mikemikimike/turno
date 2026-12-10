@@ -136,6 +136,24 @@ describe("opt-in tools in the host", () => {
     ]);
   });
 
+  it("list browser_evaluate_page only with TURNO_BROWSER_PAGE_SCRIPTS=on, never under a policy that turns evaluate off", async () => {
+    writeIdentitySettings("work", { region: "MX" }, sb.env);
+    expect(await names(await connect({ identity: { id: "work", env: sb.env } }))).not.toContain(
+      "browser_evaluate_page",
+    );
+    const on = { ...sb.env, TURNO_BROWSER_PAGE_SCRIPTS: "on" };
+    expect((await names(await connect({ identity: { id: "work", env: on } }))).slice(LISTED)).toEqual([
+      "browser_evaluate_page",
+    ]);
+    writeIdentitySettings("locked", { policy: { disabled: ["evaluate"] } }, sb.env);
+    const locked = await names(await connect({ identity: { id: "locked", env: on } }));
+    expect(locked).not.toContain("browser_evaluate_page");
+    expect(locked).not.toContain("browser_evaluate");
+    await expect(
+      connect({ identity: { id: "work", env: { ...sb.env, TURNO_BROWSER_PAGE_SCRIPTS: "yes" } } }),
+    ).rejects.toThrow(/TURNO_BROWSER_PAGE_SCRIPTS must be on or off, not "yes"/);
+  });
+
   it("never take a stock tool's name", () => {
     expect(() => checkTurnoTools([...TURNO_TOOLS, ...allOptInTools()], upstream().tools.browserTools)).not.toThrow();
     for (const t of allOptInTools())

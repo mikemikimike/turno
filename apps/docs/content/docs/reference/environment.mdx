@@ -37,6 +37,7 @@ This page lists every environment variable turno reads. `turno help environment`
 | `TURNO_SECRET_STORE` | system (default): the Keychain, the Secret Service or DPAPI; command:&lt;absolute path&gt;: a secret helper of yours keeps the keychain: items and the browser vault instead (servers and containers); turno mcp daemon start writes it into the gateway's service, so run it again after a change |
 | `TURNO_BROWSER_IDLE` | turno-browser closes Chrome after this long without a tool call (default: 15m) |
 | `TURNO_BROWSER_SNAPSHOT` | full: turno-browser returns page snapshots as Playwright writes them; compact: no changes on an action's result (default: compact, a table of contents for a long page, and an action that stays on the page answers with what changed) |
+| `TURNO_BROWSER_PAGE_SCRIPTS` | on: turno-browser also lists browser_evaluate_page, which runs a function in the page's own context, where its globals and functions are (default: off) |
 | `TURNO_BROWSER_BACKGROUND_IDLE` | the background server of a browser identity exits after this long without a request (default: 15m; 0: never) |
 | `TURNO_BROWSER_EXIT_CHECK` | 0: turno-browser does not look up where a proxy exits (one HTTPS request to get.geojs.io through the proxy, once a day) |
 | `TURNO_LIGHTPANDA_PATH` | the Lightpanda binary turno-browser's read mode runs (default: lightpanda on PATH) |
@@ -108,65 +109,73 @@ Where turno keeps things:
                     (launchers clear it)
 
 How turno behaves:
-  TURNO_NO_INPUT             1: never ask, exit 2 and name the flag instead
-                             (same as --no-input); 0: ask even inside an agent
-                             session
-  TURNO_COLOR                always, never or auto (same as --color); see the
-                             order below
-  TURNO_ALLOW_PLAIN          1: turno auto runs the plain agent when config.toml
-                             does not parse
-  TURNO_SAFE                 1: turno run, turno <profile> and turno auto open
-                             the agent in safe mode, without the gateway and the
-                             status line (same as --no-gateway)
-  TURNO_NO_UPDATE_CHECK      1: no daily update check and no notice
-  TURNO_NO_UPDATE_NOTIFIER   1: same as TURNO_NO_UPDATE_CHECK (the name gh uses)
-  TURNO_REGISTRY             npm registry for update checks (default:
-                             npm_config_registry, else registry.npmjs.org)
-  TURNO_SECRET_STORE         system (default): the Keychain, the Secret Service
-                             or DPAPI; command:<absolute path>: a secret helper
-                             of yours keeps the keychain: items and the browser
-                             vault instead (servers and containers); turno mcp
-                             daemon start writes it into the gateway's service,
-                             so run it again after a change
-  TURNO_BROWSER_IDLE         turno-browser closes Chrome after this long without
-                             a tool call (default: 15m)
-  TURNO_BROWSER_SNAPSHOT     full: turno-browser returns page snapshots as
-                             Playwright writes them; compact: no changes on an
-                             action's result (default: compact, a table of
-                             contents for a long page, and an action that stays
-                             on the page answers with what changed)
+  TURNO_NO_INPUT              1: never ask, exit 2 and name the flag instead
+                              (same as --no-input); 0: ask even inside an agent
+                              session
+  TURNO_COLOR                 always, never or auto (same as --color); see the
+                              order below
+  TURNO_ALLOW_PLAIN           1: turno auto runs the plain agent when
+                              config.toml does not parse
+  TURNO_SAFE                  1: turno run, turno <profile> and turno auto open
+                              the agent in safe mode, without the gateway and
+                              the status line (same as --no-gateway)
+  TURNO_NO_UPDATE_CHECK       1: no daily update check and no notice
+  TURNO_NO_UPDATE_NOTIFIER    1: same as TURNO_NO_UPDATE_CHECK (the name gh
+                              uses)
+  TURNO_REGISTRY              npm registry for update checks (default:
+                              npm_config_registry, else registry.npmjs.org)
+  TURNO_SECRET_STORE          system (default): the Keychain, the Secret Service
+                              or DPAPI; command:<absolute path>: a secret helper
+                              of yours keeps the keychain: items and the browser
+                              vault instead (servers and containers); turno mcp
+                              daemon start writes it into the gateway's service,
+                              so run it again after a change
+  TURNO_BROWSER_IDLE          turno-browser closes Chrome after this long
+                              without a tool call (default: 15m)
+  TURNO_BROWSER_SNAPSHOT      full: turno-browser returns page snapshots as
+                              Playwright writes them; compact: no changes on an
+                              action's result (default: compact, a table of
+                              contents for a long page, and an action that stays
+                              on the page answers with what changed)
+  TURNO_BROWSER_PAGE_SCRIPTS  on: turno-browser also lists
+                              browser_evaluate_page, which runs a function in
+                              the page's own context, where its globals and
+                              functions are (default: off)
   TURNO_BROWSER_BACKGROUND_IDLE
-                             the background server of a browser identity exits
-                             after this long without a request (default: 15m; 0:
-                             never)
-  TURNO_BROWSER_EXIT_CHECK   0: turno-browser does not look up where a proxy
-                             exits (one HTTPS request to get.geojs.io through
-                             the proxy, once a day)
-  TURNO_LIGHTPANDA_PATH      the Lightpanda binary turno-browser's read mode
-                             runs (default: lightpanda on PATH)
-  TURNO_BROWSER_SESSION      the session name of turno browser do (same as
-                             --session; default: default), to keep several apart
-  TURNO_CAMOUFOX_PATH        the Camoufox executable turno-browser's camoufox
-                             engine runs (default: the newest in Camoufox's
-                             cache)
-  TURNO_PLAYWRIGHT_CORE      the playwright-core folder the camoufox engine runs
-                             on (default: the one next to turno-browser)
-  TURNO_BROWSER_ACT_CLI      off: natural language actions never run the Claude
-                             Code CLI or Codex (MCP sampling and API keys still
-                             count)
+                              the background server of a browser identity exits
+                              after this long without a request (default: 15m;
+                              0: never)
+  TURNO_BROWSER_EXIT_CHECK    0: turno-browser does not look up where a proxy
+                              exits (one HTTPS request to get.geojs.io through
+                              the proxy, once a day)
+  TURNO_LIGHTPANDA_PATH       the Lightpanda binary turno-browser's read mode
+                              runs (default: lightpanda on PATH)
+  TURNO_BROWSER_SESSION       the session name of turno browser do (same as
+                              --session; default: default), to keep several
+                              apart
+  TURNO_CAMOUFOX_PATH         the Camoufox executable turno-browser's camoufox
+                              engine runs (default: the newest in Camoufox's
+                              cache)
+  TURNO_PLAYWRIGHT_CORE       the playwright-core folder the camoufox engine
+                              runs on (default: the one next to turno-browser)
+  TURNO_BROWSER_ACT_CLI       off: natural language actions never run the Claude
+                              Code CLI or Codex (MCP sampling and API keys still
+                              count)
   TURNO_BROWSER_CAPTCHA_ENDPOINT
-                             a task-api captcha solver's URL, for identities
-                             without a captcha group (with
-                             TURNO_BROWSER_CAPTCHA_KEY)
-  TURNO_BROWSER_CAPTCHA_KEY  that solver's account key, hidden from every result
-  TURNO_BROWSER_NOTIFY       off: turno-browser shows no notification of the
-                             system, for any identity
+                              a task-api captcha solver's URL, for identities
+                              without a captcha group (with
+                              TURNO_BROWSER_CAPTCHA_KEY)
+  TURNO_BROWSER_CAPTCHA_KEY   that solver's account key, hidden from every
+                              result
+  TURNO_BROWSER_NOTIFY        off: turno-browser shows no notification of the
+                              system, for any identity
   TURNO_BROWSER_VIRTUAL_DISPLAY
-                             on: on Linux without a display, each turno-browser
-                             server that is not headless starts an Xvfb of its
-                             own for a headed Chrome (same as --virtual-display)
-  TURNO_XVFB_PATH            the Xvfb that virtual display runs (default: Xvfb
-                             on PATH)
+                              on: on Linux without a display, each turno-browser
+                              server that is not headless starts an Xvfb of its
+                              own for a headed Chrome (same as
+                              --virtual-display)
+  TURNO_XVFB_PATH             the Xvfb that virtual display runs (default: Xvfb
+                              on PATH)
 
 Set by turno for the agents it starts (read them, do not set them):
   TURNO_PROFILE            the profile a launcher opened

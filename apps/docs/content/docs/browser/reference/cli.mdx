@@ -1053,6 +1053,10 @@ Playwright MCP flags --browser and --executable-path win over identity.json for 
                            table of contents for a long page, and an action that stays on the
                            page answers with what changed; browser_read reads a part, or the
                            whole page with full: true)
+  TURNO_BROWSER_PAGE_SCRIPTS=on
+                           also list browser_evaluate_page, which runs a function in the
+                           page's own context (its globals and functions), where
+                           browser_evaluate runs isolated; the page can see it (default: off)
 
 Tabs (these flags win over the identity's identity.json):
   --max-tabs <n>           most pages open at once, the least recently used closes past it

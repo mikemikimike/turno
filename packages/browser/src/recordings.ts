@@ -460,6 +460,7 @@ export class Recording {
     this.timer = undefined;
     await this.flushing;
     if (this.closed || this.trace !== "paused" || this.capNoted || this.devtools.size) return;
+    await this.o.guard.settled();
     const held = this.o.context.pages().some((p) => this.o.guard.holds(p));
     if (!held) await this.startTrace();
   }

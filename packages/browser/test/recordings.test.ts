@@ -64,6 +64,7 @@ function fakePage(url = "https://example.com/app?token=abc"): Page & { navigate(
     url: () => url,
     screenshot: async () => Buffer.alloc(2048, 1),
     mainFrame: () => page,
+    frames: () => [],
     on(event: string, fn: (arg: unknown) => void) {
       listeners.set(event, [...(listeners.get(event) ?? []), fn]);
       return page;

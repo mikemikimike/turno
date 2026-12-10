@@ -7,6 +7,7 @@ import { type CaptchaSolver, solveCaptchaTool } from "./captcha.js";
 import type { CliSpawn } from "./cli-model.js";
 import { requestHumanTool } from "./human-step.js";
 import { type VaultAccess, loginTool } from "./login-tool.js";
+import { pageScriptTool } from "./page-script-tool.js";
 import { passkeyRegisterTool } from "./passkey-register.js";
 import { readTool } from "./read-tool.js";
 import { type FlowRecorder, recordTool } from "./recorder.js";
@@ -133,15 +134,20 @@ export const ACT_TOOL_NAMES: readonly string[] = ["browser_act", "browser_extrac
 /**
  * The tools an identity lists only when their feature has something to answer: natural language
  * actions when a model is found (`act-chain.ts`), captcha solving when a solver key is configured
- * (`captcha.ts`). Without one they are not listed at all.
+ * (`captcha.ts`), scripts in the page's own context when the server's environment asks for them
+ * (`page-script-tool.ts`). Without one they are not listed at all.
  */
-export function optInTools(on: { act: boolean; captcha: boolean }): TurnoTool[] {
-  return [...(on.act ? [actTool(), extractTool(), observeTool()] : []), ...(on.captcha ? [solveCaptchaTool()] : [])];
+export function optInTools(on: { act: boolean; captcha: boolean; pageScripts?: boolean }): TurnoTool[] {
+  return [
+    ...(on.act ? [actTool(), extractTool(), observeTool()] : []),
+    ...(on.captcha ? [solveCaptchaTool()] : []),
+    ...(on.pageScripts ? [pageScriptTool()] : []),
+  ];
 }
 
 /** Every opt-in tool, for the name checks (contract test). */
 export function allOptInTools(): TurnoTool[] {
-  return optInTools({ act: true, captcha: true });
+  return optInTools({ act: true, captcha: true, pageScripts: true });
 }
 
 /** The zod of the bundle, to build a turno tool's `inputSchema` with. */

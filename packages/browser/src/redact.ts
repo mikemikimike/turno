@@ -178,33 +178,180 @@ export class Redactor {
   }
 }
 
-/** Stock tools that run arbitrary script in a page, refused on a page that holds vault values. */
-export const SCRIPT_TOOLS: ReadonlySet<string> = new Set(["browser_evaluate", "browser_run_code_unsafe"]);
+/**
+ * Tools that run arbitrary script in a page, refused on a page that holds vault values: the stock
+ * ones and turno's `browser_evaluate_page`.
+ */
+export const SCRIPT_TOOLS: ReadonlySet<string> = new Set([
+  "browser_evaluate",
+  "browser_run_code_unsafe",
+  "browser_evaluate_page",
+]);
 
 /**
- * The pages `browser_login` filled, until their main frame navigates (a submitted form, a new
- * URL) or they close. While a page is held, the host refuses `SCRIPT_TOOLS` on it: reading a
- * password field's value back through a script is one line, and a script can encode it past
- * any redaction.
+ * The pages `browser_login` filled, until their main frame loads another document (a submitted
+ * form, a new URL) or they close. A same-document navigation (an in-page anchor, the history API)
+ * keeps the page held: the filled field is still there. A filled document that goes into the
+ * back/forward cache empties its filled fields first, so coming back to it restores no value.
+ * While a page is held, the host refuses `SCRIPT_TOOLS` on it, and on any page whose frames share
+ * a security origin with one of its frames: reading a password field's value back through a
+ * script is one line, and a script can encode it past any redaction.
  */
 export class VaultGuard {
-  private readonly pages = new WeakSet<Page>();
+  private readonly pages = new Set<Page>();
+  /** The check of each held page's last navigation, until it is done. */
+  private readonly checks = new Map<Page, Promise<void>>();
 
   mark(page: Page): void {
     if (this.pages.has(page)) return;
     this.pages.add(page);
+    const main = page.mainFrame();
+    // In every frame: empty the filled fields when the document goes into the back/forward
+    // cache, before any script can run in it again.
+    for (const frame of page.frames()) {
+      void Promise.resolve()
+        .then(() => frame.evaluate(clearFilledOnCache, undefined, undefined, true))
+        .catch(() => undefined);
+    }
+    // A mark in the isolated world of the filled document: it is there after a navigation only
+    // when the document stayed the same.
+    const token = `${Date.now()}-${Math.random()}`;
+    const tagged = Promise.resolve()
+      .then(() =>
+        main.evaluate(
+          (t: string) => {
+            (globalThis as Record<string, unknown>).__turnoVaultHeld = t;
+          },
+          token,
+          undefined,
+          true,
+        ),
+      )
+      .then(
+        () => true,
+        () => false,
+      );
+    // Known once the mark is set or failed: without one, any navigation releases at once.
+    let marked: boolean | undefined;
+    void tagged.then((ok) => {
+      marked = ok;
+    });
     const release = () => {
       this.pages.delete(page);
+      this.checks.delete(page);
       page.off("framenavigated", onNavigated);
     };
-    const onNavigated = (frame: unknown) => {
-      if (frame === page.mainFrame()) release();
+    const sameDocument = async () => {
+      if (!(await tagged) || page.isClosed()) return false;
+      const seen = await withinMs(
+        main.evaluate(() => (globalThis as Record<string, unknown>).__turnoVaultHeld, undefined, undefined, true),
+        ORIGIN_READ_MS,
+      ).catch(() => undefined);
+      return seen === token;
+    };
+    const onNavigated = (frame: OriginFrame) => {
+      // Any frame of the filled page that navigated may hold another origin now.
+      filledOrigins.delete(frame);
+      if (frame !== main) return;
+      if (marked === false) return release();
+      const check = sameDocument().then((same) => {
+        if (!same) release();
+      });
+      this.checks.set(page, check);
     };
     page.on("framenavigated", onNavigated);
     page.once("close", release);
+    // Read now, while the page is idle: a busy page later answers slowly.
+    for (const frame of page.frames()) void filledOrigin(frame).catch(() => undefined);
   }
 
   holds(page: Page | undefined): boolean {
     return !!page && this.pages.has(page);
   }
+
+  /** Waits until the checks of the held pages' last navigations are done, so `holds` is current. */
+  async settled(): Promise<void> {
+    await Promise.all(this.checks.values());
+  }
+
+  /**
+   * `same` when another page of the same browser holds a fill and one of `page`'s frames shares
+   * a security origin with one of the held page's frames: a script there can reach the filled
+   * frame (`window.opener`, a named window, `parent`) and read the field. The origin is the
+   * document's own (`self.origin`, read in the isolated world), so an about:blank popup counts
+   * with its opener's origin. `page`'s frames are read on every call (a frame can change its
+   * origin without changing its URL: a sandbox lifted and the frame reloaded); the held page's
+   * are kept until that frame navigates. `unreadable` when an origin it needs cannot be read;
+   * undefined otherwise.
+   */
+  async holdsNearby(page: Page | undefined): Promise<"same" | "unreadable" | undefined> {
+    if (!page) return undefined;
+    const held = [...this.pages].filter((h) => h !== page && !h.isClosed() && h.context() === page.context());
+    if (!held.length) return undefined;
+    const [heldOrigins, origins] = await Promise.all([
+      Promise.all(held.flatMap((h) => h.frames().map(filledOrigin))),
+      Promise.all(page.frames().map(securityOrigin)),
+    ]);
+    const filled = new Set(heldOrigins.filter((o): o is string => o !== undefined && o !== "null"));
+    if (origins.some((o) => o !== undefined && o !== "null" && filled.has(o))) return "same";
+    if (heldOrigins.includes(undefined) || origins.includes(undefined)) return "unreadable";
+    return undefined;
+  }
+}
+
+/**
+ * Runs in a frame of a filled page (isolated world): when its document goes into the
+ * back/forward cache, empties every password field and every field of a form that has one, so the
+ * document restored later holds no value it was filled with.
+ */
+function clearFilledOnCache(): void {
+  const key = "__turnoClearOnCache";
+  const store = globalThis as Record<string, unknown>;
+  if (store[key]) return;
+  store[key] = true;
+  addEventListener("pagehide", (e) => {
+    if (!(e as PageTransitionEvent).persisted) return;
+    for (const field of document.querySelectorAll("input")) {
+      const input = field as HTMLInputElement;
+      const filled = input.type === "password" || !!input.form?.querySelector("input[type=password]");
+      if (filled && input.type !== "hidden" && input.type !== "submit" && input.type !== "button") input.value = "";
+    }
+  });
+}
+
+/** How long reading a frame's origin may take; past it the origin counts as unreadable. */
+const ORIGIN_READ_MS = 1000;
+
+type OriginFrame = ReturnType<Page["frames"]>[number];
+
+/** The origins of filled pages' frames, kept until the frame navigates (`VaultGuard.mark`). */
+const filledOrigins = new WeakMap<OriginFrame, string>();
+
+/** A filled page's frame's origin: read once, then kept until the frame navigates. */
+async function filledOrigin(frame: OriginFrame): Promise<string | undefined> {
+  const known = filledOrigins.get(frame);
+  if (known !== undefined) return known;
+  const origin = await securityOrigin(frame);
+  if (origin !== undefined) filledOrigins.set(frame, origin);
+  return origin;
+}
+
+/** A frame document's security origin ("null" when opaque), or undefined when it cannot be read. */
+async function securityOrigin(frame: OriginFrame): Promise<string | undefined> {
+  if (frame.isDetached()) return "null";
+  const origin = await withinMs(
+    frame.evaluate(() => self.origin, undefined, undefined, true),
+    ORIGIN_READ_MS,
+  ).catch(() => undefined);
+  return typeof origin === "string" ? origin : undefined;
+}
+
+function withinMs<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`no answer within ${ms} ms`)), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
 }

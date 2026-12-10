@@ -78,7 +78,7 @@ How it is enforced, and where it stops:
 | `totp` | one-time codes: `browser_login` fills the username and password only; `vault add --totp` |
 | `passkey` | passkeys from the vault: `browser_login` signs in with the password only, and `browser_passkey_register` is not listed |
 | `attach` | attach mode: the `attach` setting, and a server started with `--attach` |
-| `evaluate` | `browser_evaluate` |
+| `evaluate` | `browser_evaluate`, and `browser_evaluate_page` when `TURNO_BROWSER_PAGE_SCRIPTS=on` lists it |
 | `run_code` | `browser_run_code_unsafe` |
 | `network` | `browser_route`, `browser_route_list`, `browser_unroute`, `browser_network_state_set` |
 | `storage` | the cookie, localStorage, sessionStorage and storage state tools (`browser_cookie_list`, `browser_localstorage_set`, `browser_storage_state` and the rest) |
@@ -97,7 +97,7 @@ A `browser_batch` is checked as a whole before any of its steps runs, and before
 
 ### `browser_evaluate` under a policy
 
-`browser_evaluate` stays available unless the policy lists `evaluate`. Its script runs in the page, with the same reach as the page's own scripts: a navigation it starts goes through the same domain check, and it cannot touch `identity.json` or the server. Two things it can do that the other tools cannot: read any value of the page (the values of password and one-time code fields are hidden from results only as typed, not in another encoding), and send data to any host with `fetch`, since subresources are not checked. If the agent must not have either, add `evaluate` to `disabled`.
+`browser_evaluate` stays available unless the policy lists `evaluate`. Its script runs in the page, with the same reach as the page's own scripts: a navigation it starts goes through the same domain check, and it cannot touch `identity.json` or the server. Two things it can do that the other tools cannot: read any value of the page (the values of password and one-time code fields are hidden from results only as typed, not in another encoding), and send data to any host with `fetch`, since subresources are not checked. If the agent must not have either, add `evaluate` to `disabled`. The same holds for [`browser_evaluate_page`](/docs/browser/actions#scripts-in-the-pages-own-context), which runs in the page's own context and is listed only when the server's environment turns it on.
 
 ## Auto submit
 
