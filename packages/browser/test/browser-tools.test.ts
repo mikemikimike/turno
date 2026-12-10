@@ -185,6 +185,7 @@ async function site(): Promise<{
   const pages: Record<string, string> = {
     "/plain": "<title>plain</title><p>plain page</p>",
     "/workers": `<title>workers</title><script>new Worker("/static/worker.js"); new SharedWorker("/static/shared.js");</script>`,
+    "/delayed-password": `<title>password</title><input id="password" type="password"><script>setTimeout(() => { document.querySelector('#password').value = 'dialog-password-7391'; }, 5000);</script>`,
     "/a": "<title>page A</title><h1>Page A</h1>",
     "/b": "<title>page B</title><h1>Page B</h1>",
     // A page that opens a window 3.5 s after it loads, when the tool call that loaded it is
@@ -445,6 +446,30 @@ describe.skipIf(reason !== undefined)(
       });
       expect(payload.error).toMatch(/^ELEMENT_COVERED: Could not click button "Save" .* covers it/);
     }, 60_000);
+
+    it("redacts a password returned while a page opens a dialog", async () => {
+      const client = await start("redact-dialog");
+      const web = await site();
+      onTestFinished(() => web.close());
+      const secret = "dialog-password-7391";
+      await call(client, "browser_navigate", { url: `${web.url}/delayed-password` });
+      await sleep(5200);
+
+      const evaluated = await client.callTool({
+        name: "browser_evaluate",
+        arguments: {
+          function:
+            "() => { const value = document.querySelector('#password').value; setTimeout(() => alert('hold'), 0); return value; }",
+        },
+      });
+      expect(evaluated.isError ?? false, textOf(evaluated)).toBe(false);
+      expect(textOf(evaluated)).toContain("[sensitive field]");
+      expect(textOf(evaluated)).toContain('"alert" dialog with message "hold"');
+
+      await call(client, "browser_handle_dialog", { accept: true });
+      const consoleOutput = await client.callTool({ name: "browser_console_messages", arguments: {} });
+      expect(textOf(consoleOutput)).not.toContain(secret);
+    }, 30_000);
 
     it("answers a click that was done as done, and clicks a target that never stops moving", async () => {
       const web = await site();
