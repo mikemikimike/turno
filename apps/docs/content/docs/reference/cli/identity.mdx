@@ -43,7 +43,7 @@ Usage:
       [--no-captcha] [--live true|false|auto] [--live-wait <duration>]
       [--no-live] [--user-agent coherent|auto|off] [--proxy-server <url>|off]
       [--proxy-username <name|keychain:item>] [--proxy-password keychain:<item>]
-      [--no-proxy] [--component-updates proxy|direct|off] [--policy-file <file>]
+      [--no-proxy] [--component-updates proxy|off] [--policy-file <file>]
       [--allowed-domains <host,...>] [--disable <feature,...>] [--auto-submit
       true|false] [--no-policy] [--browser
       chrome|edge|brave|chromium|chrome-for-testing|<path>] [--force]
@@ -151,7 +151,7 @@ Usage:
       [--no-captcha] [--live true|false|auto] [--live-wait <duration>]
       [--no-live] [--user-agent coherent|auto|off] [--proxy-server <url>|off]
       [--proxy-username <name|keychain:item>] [--proxy-password keychain:<item>]
-      [--no-proxy] [--component-updates proxy|direct|off] [--policy-file <file>]
+      [--no-proxy] [--component-updates proxy|off] [--policy-file <file>]
       [--allowed-domains <host,...>] [--disable <feature,...>] [--auto-submit
       true|false] [--no-policy] [--browser
       chrome|edge|brave|chromium|chrome-for-testing|<path>] [--force]
@@ -307,13 +307,10 @@ Network and user agent (for your own accounts and sites you may automate):
   --proxy-username <name>         the proxy user name, or keychain:<item>
   --proxy-password keychain:<item> the password, only from the secret store (turno secret set)
   --no-proxy                      remove the proxy (Chrome follows the system's)
-  --component-updates proxy|direct|off
-                                  Chrome's own component downloads (10-20 MB on a fresh
+  --component-updates proxy|off   Chrome's own component downloads (10-20 MB on a fresh
                                   profile). proxy (default): through the identity's proxy like
-                                  the rest. direct: around it (a page's request to those hosts
-                                  goes direct too). off: none, so what they bring (the DRM
-                                  module, certificate revocation lists) stays as the profile has
-                                  it
+                                  the rest. off: none, so what they bring (the DRM module,
+                                  certificate revocation lists) stays as the profile has it
 
 What the identity may do (a policy; only this command writes it, no agent tool can):
   --policy-file <file>            the whole policy from a JSON file, like

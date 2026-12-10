@@ -572,24 +572,18 @@ describe("the chrome engine's network launch options", () => {
     expect(out.args).toEqual(["--force-webrtc-ip-handling-policy=disable_non_proxied_udp"]);
   });
 
-  it("sends Chrome's own component downloads through the proxy, around it, or nowhere", async () => {
+  it("sends Chrome's own component downloads through the proxy, or nowhere, and never around it", async () => {
     const proxy = { server: "http://p.example.com:8080" };
-    const launch = (componentUpdates?: "proxy" | "direct" | "off", p: typeof proxy | null = proxy) =>
+    const launch = (componentUpdates?: "proxy" | "off", p: typeof proxy | null = proxy) =>
       chromeNetwork(settingsOf({ ...(p ? { proxy: p } : {}), componentUpdates }), config({}), sb.env, () => {});
-    // The default and "proxy": nothing changes.
+    // The default and "proxy": nothing changes, and no host goes around the proxy.
     for (const mode of [undefined, "proxy"] as const) {
       const out = await launch(mode);
       expect(out.proxy).toEqual(proxy);
       expect(out.args).not.toContain("--disable-component-update");
+      expect(out.args.some((a) => a.startsWith("--proxy-bypass-list"))).toBe(false);
     }
-    // "direct": the updater's hosts go around the proxy.
-    const direct = await launch("direct");
-    expect(direct.proxy).toEqual({
-      ...proxy,
-      bypass: "update.googleapis.com,*.gvt1.com,dl.google.com,*.dl.google.com",
-    });
-    expect(direct.args).not.toContain("--disable-component-update");
-    // "off": no updater, with or without a proxy.
+    // "off": no updater, with or without a proxy, and the proxy as it was.
     for (const p of [proxy, null]) {
       const off = await launch("off", p);
       expect(off.args).toContain("--disable-component-update");
@@ -603,16 +597,10 @@ describe("the chrome engine's network launch options", () => {
     expect(readIdentitySettings("cu", sb.env)?.componentUpdates).toBe("off");
     const refused = (settings: Partial<IdentitySettings>, message: RegExp) =>
       expect(() => writeIdentitySettings("cu2", settings as IdentitySettings, sb.env)).toThrow(message);
-    refused({ componentUpdates: "sometimes" as "off" }, /componentUpdates must be "proxy"/);
-    refused({ componentUpdates: "direct" }, /goes around a proxy of the identity's own/);
+    // "direct" sent the updater's hosts around the proxy, and a page's requests to them with them.
+    for (const mode of ["sometimes", "direct"])
+      refused({ componentUpdates: mode as "off" }, /componentUpdates must be "proxy"/);
     refused({ componentUpdates: "off", attach: "auto" }, /componentUpdates does not go with attach/);
     refused({ componentUpdates: "off", engine: "camoufox" }, /componentUpdates does not go with engine "camoufox"/);
-    expect(
-      writeIdentitySettings(
-        "cu3",
-        { componentUpdates: "direct", proxy: { server: "http://p.example.com:8080" } },
-        sb.env,
-      ).componentUpdates,
-    ).toBe("direct");
   });
 });

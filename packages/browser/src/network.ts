@@ -147,8 +147,6 @@ export function networkEngineClash(
 /** A proxy ready for Playwright's `proxy` launch option. */
 export interface ResolvedProxy {
   server: string;
-  /** Hosts Chrome reaches directly, around the proxy (`--proxy-bypass-list`). */
-  bypass?: string;
   username?: string;
   password?: string;
 }
@@ -205,29 +203,14 @@ export const CHROME_PROXY_ARGS: readonly string[] = Object.freeze([
 ]);
 
 /**
- * The hosts Chrome's component updater asks and downloads from: its update service and Google's
- * download hosts. A fresh profile pulls 10-20 MB from them in its first minutes (measured 21 MB
- * from `edgedl.me.gvt1.com` in 90 seconds), which a metered proxy bills like any page.
+ * Chrome's arguments for `componentUpdates`. A fresh profile pulls 10-20 MB of components in its
+ * first minutes (measured 21 MB from `edgedl.me.gvt1.com` in 90 seconds), which a metered proxy
+ * bills like any page; `"off"` stops the component updater (`--disable-component-update`).
+ * There is no way around the proxy for these downloads alone: Chrome's bypass list applies to a
+ * page's requests to the same hosts too, so a page could reach them outside the proxy.
  */
-const COMPONENT_HOSTS: readonly string[] = Object.freeze([
-  "update.googleapis.com",
-  "*.gvt1.com",
-  "dl.google.com",
-  "*.dl.google.com",
-]);
-
-/**
- * What `componentUpdates` changes at launch: `"off"` stops the component updater
- * (`--disable-component-update`); `"direct"` sends its hosts around the proxy, so a page's
- * request to one of them goes direct too.
- */
-export function componentUpdates(
-  mode: ComponentUpdateMode | undefined,
-  proxy: ResolvedProxy | undefined,
-): { args: string[]; proxy: ResolvedProxy | undefined } {
-  if (mode === "off") return { args: ["--disable-component-update"], proxy };
-  if (mode === "direct" && proxy) return { args: [], proxy: { ...proxy, bypass: COMPONENT_HOSTS.join(",") } };
-  return { args: [], proxy };
+export function componentUpdateArgs(mode: ComponentUpdateMode | undefined): string[] {
+  return mode === "off" ? ["--disable-component-update"] : [];
 }
 
 /** The same for Firefox (Camoufox): ICE candidates only through the proxy. */

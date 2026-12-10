@@ -129,21 +129,22 @@ headless Chrome on a fresh profile pulled 21 MB from `edgedl.me.gvt1.com` in 90 
 metered proxy bills like any page. `componentUpdates` (format 15) says where they go:
 
 ```sh
-turno-browser set school --component-updates direct   # around the identity's proxy
 turno-browser set school --component-updates off      # none at all
 turno-browser set school --component-updates proxy    # through it, the default
 ```
 
 - `"proxy"` (the default): through the identity's proxy, like the rest of its traffic.
-- `"direct"`: those hosts go around the proxy (Chrome's proxy bypass list), straight from your
-  own network. Only with a proxy of the identity's own. A page's request to one of those hosts
-  goes direct too: Google's servers then see your own address for it, not the proxy's.
-- `"off"`: Chrome starts with `--disable-component-update` and fetches none. What the components
-  bring stays as the profile has it: a fresh profile then has no DRM module, so a page that plays
-  protected video (and a check that looks for it) finds none.
+- `"off"`: Chrome starts with `--disable-component-update` and fetches none (0.02 MB through the
+  proxy in the same 90 seconds). What the components bring stays as the profile has it: a fresh
+  profile then has no DRM module, so a page that plays protected video (and a check that looks
+  for it) finds none. To get them once, run a session with `"proxy"`, then switch back.
+
+There is no setting that sends these downloads around the proxy. Chrome's proxy bypass list
+applies to every request to a host on it, so a page's own request to `dl.google.com` or
+`update.googleapis.com` would leave outside the proxy as well, from your own address.
 
 Attach mode keeps your own Chrome's updates, and Camoufox and Lightpanda have no component
-updater, so `"direct"` and `"off"` are refused there.
+updater, so `"off"` is refused there.
 
 ### The system's proxy
 
