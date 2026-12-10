@@ -3,6 +3,7 @@ import type { BrowserContext, Page } from "patchright-core";
 import { describe, expect, it } from "vitest";
 import { type SessionView, TabSharing, viewConfig } from "../src/sharing.js";
 import type { BrowserBackendInstance, McpConfig } from "../src/upstream.js";
+import type { TabLockPolicy } from "../src/tab-locks.js";
 
 /**
  * How `"sharing": "tabs"` points each session's backend at its own tab, with fake pages and
@@ -99,17 +100,19 @@ function fakeView(browser: Browser): SessionView & { disposed: () => boolean; ct
   return { backend, config: {} as McpConfig, disposed: () => disposed, ctx };
 }
 
-function setup(policy = { waitMs: 0, releaseMs: 60_000 }) {
+function setup(policy: TabLockPolicy = { waitMs: 0, releaseMs: 60_000 }) {
   let t = 1_000_000;
   const browser = new Browser();
   browser.open("about:blank");
   const root = fakeView(browser);
   const views: ReturnType<typeof fakeView>[] = [];
+  const logged: string[] = [];
   const sharing = new TabSharing({
     context: {} as BrowserContext,
     root,
     policy,
     now: () => t,
+    log: (line) => logged.push(line),
     createView: async () => {
       const v = fakeView(browser);
       views.push(v);
@@ -123,19 +126,19 @@ function setup(policy = { waitMs: 0, releaseMs: 60_000 }) {
     args: Record<string, unknown> = {},
     tool?: (ctx: FakeContext) => void | Promise<void>,
   ) => {
-    sharing.locks.begin(session, name);
+    const id = sharing.locks.begin(session, name);
     const view = (await sharing.view(session)) as ReturnType<typeof fakeView>;
     try {
-      const refused = await sharing.before(session, name, args, view);
+      const refused = await sharing.before(session, id, name, args, view);
       if (refused) return { refused, view };
       await tool?.(view.ctx);
       return { refused: undefined, view, current: view.ctx.currentTab()?.page };
     } finally {
       sharing.after(session, view);
-      sharing.locks.end(session);
+      sharing.locks.end(session, id);
     }
   };
-  return { browser, root, views, sharing, call, advance: (ms: number) => (t += ms) };
+  return { browser, root, views, sharing, call, logged, advance: (ms: number) => (t += ms) };
 }
 
 describe("tab sharing: each session's own tab", () => {
@@ -192,6 +195,58 @@ describe("tab sharing: each session's own tab", () => {
     await s.call(A, "browser_navigate");
     expect(s.views[1]!.disposed()).toBe(true);
     expect(s.root.disposed()).toBe(false);
+  });
+
+  it("with ended \"close\", closes a session's tabs only after the other sessions' calls under way end", async () => {
+    const s = setup({ waitMs: 5_000, releaseMs: 60_000, ended: "close" });
+    const a = (await s.call(A, "browser_navigate")).current!;
+    let finish = () => {};
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const b = s.call(B, "browser_tabs", { action: "list" }, () => gate);
+    // B's call is under way when A ends: A's tab stays open until it ends.
+    await new Promise((r) => setTimeout(r, 10));
+    const ended = s.sharing.endSession(A);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(a.isClosed()).toBe(false);
+    finish();
+    await b;
+    await ended;
+    expect(a.isClosed()).toBe(true);
+  });
+
+  it('with ended "close", a close that never ends holds other calls only up to the lock wait, and a cancelled call stops waiting', async () => {
+    const s = setup({ waitMs: 100, releaseMs: 60_000, ended: "close" });
+    const a = (await s.call(A, "browser_navigate")).current!;
+    a.close = () => new Promise<void>(() => {});
+    const ended = s.sharing.endSession(A);
+    const view = await s.sharing.view(B);
+    const abort = new AbortController();
+    const cancelled = s.sharing.before(
+      B,
+      s.sharing.locks.nextCall,
+      "browser_tabs",
+      { action: "list" },
+      view,
+      abort.signal,
+    );
+    abort.abort();
+    expect(await cancelled).toContain("cancelled while it waited for the tabs of an ended agent session to close");
+    const started = Date.now();
+    expect((await s.call(B, "browser_tabs", { action: "list" })).refused).toBeUndefined();
+    expect(Date.now() - started).toBeLessThan(2_000);
+    await ended;
+    expect(s.logged).toEqual([expect.stringContaining("took over 100 ms; other calls no longer wait for it")]);
+  });
+
+  it('with ended "close", says once that tabs could not close', async () => {
+    const s = setup({ waitMs: 5_000, releaseMs: 60_000, ended: "close" });
+    const a1 = (await s.call(A, "browser_navigate")).current!;
+    const a2 = (await s.call(A, "browser_tabs", { action: "new" }, (ctx) => void ctx.newTab())).current!;
+    for (const p of [a1, a2]) p.close = async () => Promise.reject(new Error("Target closed"));
+    await s.sharing.endSession(A);
+    expect(s.logged).toEqual(["could not close 2 tabs of session aaaaaaaa after it ended: Target closed"]);
   });
 
   it("marks the tabs other sessions hold in a tab list", async () => {

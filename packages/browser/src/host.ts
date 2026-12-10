@@ -914,6 +914,7 @@ class SessionBackend extends EventEmitter implements ServerBackend {
           context: launched.context,
           root: { backend, config: sessionConfig },
           policy: { ...DEFAULT_TAB_LOCKS, ...tuning.tabLocks, ...this.host.tabLocks },
+          log: (line) => process.stderr.write(`turno-browser-mcp: ${line}\n`),
           createView: async () => {
             const config = viewConfig(forViews);
             const view = new BrowserBackend(config, launched.context, tools, {});
@@ -1697,7 +1698,7 @@ class SessionBackend extends EventEmitter implements ServerBackend {
     let browserContext: LaunchedBrowser["context"] | undefined;
     let stock: StockAccess | undefined;
     let endCall: (() => void) | undefined;
-    let shared: { sharing: TabSharing; view: SessionView; key: string } | undefined;
+    let shared: { sharing: TabSharing; view: SessionView; key: string; call: number } | undefined;
     let recording: Recording | undefined;
     let engine: string | undefined;
     let input: HumanInput | undefined;
@@ -1723,21 +1724,21 @@ class SessionBackend extends EventEmitter implements ServerBackend {
       if (running.sharing) {
         // The tool works in the session's own tab, locked like a stock call's.
         const key = session ?? DIRECT_SESSION;
-        running.sharing.locks.begin(key, name);
+        const call = running.sharing.locks.begin(key, name);
         try {
           view = await running.sharing.view(key);
-          const refused = await running.sharing.before(key, name, {}, view, signal);
+          const refused = await running.sharing.before(key, call, name, {}, view, signal);
           if (refused) {
-            running.sharing.locks.end(key);
+            running.sharing.locks.end(key, call);
             endCall?.();
             return errorResult(refused, json);
           }
         } catch (error) {
-          running.sharing.locks.end(key);
+          running.sharing.locks.end(key, call);
           endCall?.();
           throw error;
         }
-        shared = { sharing: running.sharing, view, key };
+        shared = { sharing: running.sharing, view, key, call };
       }
       const { backend, governor } = running;
       const unchosenTab = () => unchosenUserTab(backend, governor, this.chosenUserTabs);
@@ -1804,7 +1805,7 @@ class SessionBackend extends EventEmitter implements ServerBackend {
       recording?.callEnded();
       if (shared) {
         shared.sharing.after(shared.key, shared.view);
-        shared.sharing.locks.end(shared.key);
+        shared.sharing.locks.end(shared.key, shared.call);
       }
       endCall?.();
     }
@@ -1930,7 +1931,7 @@ class SessionBackend extends EventEmitter implements ServerBackend {
     const { governor, tuning, idle } = running;
     const json = !!(args._meta as { json?: boolean } | undefined)?.json;
     // Counted first, so the session is active (and its backend kept) from the first await on.
-    sharing.locks.begin(key, name);
+    const call = sharing.locks.begin(key, name);
     const endCall = idle?.begin();
     governor.beginCall();
     let view: SessionView | undefined;
@@ -1940,7 +1941,7 @@ class SessionBackend extends EventEmitter implements ServerBackend {
       await governor.quiet();
       view = await sharing.view(key);
       const { backend, config } = view;
-      const refused = name === "browser_close" ? undefined : await sharing.before(key, name, args, view, signal);
+      const refused = name === "browser_close" ? undefined : await sharing.before(key, call, name, args, view, signal);
       if (refused) result = errorResult(refused, json);
       else if (name === "browser_close") result = await sharing.close(key);
       else {
@@ -1989,7 +1990,7 @@ class SessionBackend extends EventEmitter implements ServerBackend {
     } finally {
       running.recording?.callEnded();
       if (view && name !== "browser_close") sharing.after(key, view);
-      sharing.locks.end(key);
+      sharing.locks.end(key, call);
       endCall?.();
       governor.endCall(view ? sharing.tabView(view) : undefined);
       restore?.();

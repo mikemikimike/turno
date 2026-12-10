@@ -19,9 +19,9 @@ describe("tab locks", () => {
     const c = clock();
     const locks = new TabLocks<object>({ waitMs: 0, releaseMs: 60_000 }, c.now);
     const tab = {};
-    locks.begin(A, "browser_navigate");
+    const call1 = locks.begin(A, "browser_navigate");
     expect(locks.claim(A, tab)).toBe(true);
-    locks.end(A);
+    locks.end(A, call1);
     expect(locks.holder(tab)).toBe(A);
     expect(locks.claim(A, tab)).toBe(true);
     expect(locks.claim(B, tab)).toBe(false);
@@ -33,12 +33,12 @@ describe("tab locks", () => {
     const c = clock();
     const locks = new TabLocks<object>({ waitMs: 0, releaseMs: 60_000 }, c.now);
     const tab = {};
-    locks.begin(A, "browser_click");
+    const call2 = locks.begin(A, "browser_click");
     locks.claim(A, tab);
     c.advance(10 * 60_000);
     // Still in its call: held however long it takes.
     expect(locks.holder(tab)).toBe(A);
-    locks.end(A);
+    locks.end(A, call2);
     c.advance(59_000);
     expect(locks.holder(tab)).toBe(A);
     c.advance(1_000);
@@ -50,13 +50,13 @@ describe("tab locks", () => {
   it("frees a tab when it closes and every tab of a session when it ends", () => {
     const locks = new TabLocks<object>({ waitMs: 0, releaseMs: 60_000 });
     const [one, two, three] = [{}, {}, {}];
-    locks.begin(A, "browser_tabs");
+    const call3 = locks.begin(A, "browser_tabs");
     locks.claim(A, one);
     locks.claim(A, two);
-    locks.end(A);
-    locks.begin(B, "browser_tabs");
+    locks.end(A, call3);
+    const call4 = locks.begin(B, "browser_tabs");
     locks.claim(B, three);
-    locks.end(B);
+    locks.end(B, call4);
     locks.release(one);
     expect(locks.holder(one)).toBeUndefined();
     expect(locks.releaseSession(A)).toEqual([two]);
@@ -81,7 +81,7 @@ describe("tab locks", () => {
   it("makes another session's call wait for the tab and take it once the holder lets go", async () => {
     const locks = new TabLocks<object>({ waitMs: 5_000, releaseMs: 0 });
     const tab = {};
-    locks.begin(A, "browser_navigate");
+    const call5 = locks.begin(A, "browser_navigate");
     locks.claim(A, tab);
     locks.begin(B, "browser_click");
     const waiting = locks.acquire(B, tab, "tab 0 (https://example.com/)");
@@ -90,7 +90,7 @@ describe("tab locks", () => {
     await new Promise((r) => setTimeout(r, 30));
     expect(done).toBe(false);
     // releaseMs 0: the tab is free as soon as the holder's call ends.
-    locks.end(A);
+    locks.end(A, call5);
     await waiting;
     expect(locks.holder(tab)).toBe(B);
   });
@@ -98,9 +98,9 @@ describe("tab locks", () => {
   it("fails after waitMs with a message that names the holder, the tab and the way out", async () => {
     const locks = new TabLocks<object>({ waitMs: 50, releaseMs: 5 * 60_000 });
     const tab = {};
-    locks.begin(A, "browser_type");
+    const call7 = locks.begin(A, "browser_type");
     locks.claim(A, tab);
-    locks.end(A);
+    locks.end(A, call7);
     const start = Date.now();
     const error = await locks.acquire(B, tab, "tab 1 (https://mail.example.com/)").catch((e: unknown) => e);
     expect(Date.now() - start).toBeGreaterThanOrEqual(45);
@@ -125,6 +125,27 @@ describe("tab locks", () => {
     const error = (await waiting) as Error;
     expect(error).toBeInstanceOf(TabLockedError);
     expect(error.message).toContain("(running browser_wait_for)");
+  });
+
+  it("gives the other sessions' calls in flight, each settling when it ends", async () => {
+    const locks = new TabLocks<object>({ waitMs: 0, releaseMs: 0 });
+    const a = locks.begin(A, "browser_tabs");
+    const b = locks.begin(B, "browser_evaluate");
+    expect(b).toBeGreaterThan(a);
+    expect(locks.nextCall).toBeGreaterThan(b);
+    const others = locks.othersInFlight(A);
+    expect(others).toHaveLength(1);
+    let settled = false;
+    void Promise.all(others).then(() => {
+      settled = true;
+    });
+    locks.end(A, a);
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    locks.end(B, b);
+    await Promise.all(others);
+    expect(locks.othersInFlight(A)).toEqual([]);
+    expect(() => locks.end(B, b)).toThrow(/no call/);
   });
 
   it("names a client connected without mcpd plainly", () => {

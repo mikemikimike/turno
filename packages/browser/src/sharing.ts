@@ -55,6 +55,15 @@ export interface TabSharingOptions {
   createView(): Promise<SessionView>;
   policy: TabLockPolicy;
   now?: () => number;
+  /** A line for the server's log (stderr). */
+  log: (line: string) => void;
+}
+
+/** The closing of an ended session's tabs (`tabLocks.ended: "close"`). */
+interface Closing {
+  /** Calls with this id or a larger one began after the session ended: they wait for `done`. */
+  from: number;
+  done: Promise<void>;
 }
 
 /**
@@ -81,6 +90,25 @@ export function viewConfig(config: McpConfig): McpConfig {
   return out;
 }
 
+/** Whether `promise` settled before `signal` aborted. */
+async function settledUnlessAborted(promise: Promise<unknown>, signal?: AbortSignal): Promise<boolean> {
+  if (!signal) {
+    await promise;
+    return true;
+  }
+  if (signal.aborted) return false;
+  let onAbort = () => {};
+  const aborted = new Promise<false>((resolve) => {
+    onAbort = () => resolve(false);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([promise.then(() => true as const), aborted]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
 function shortUrl(url: string): string {
   return url.length > 100 ? `${url.slice(0, 97)}...` : url;
 }
@@ -98,7 +126,7 @@ export class TabSharing {
   /** The tabs each session opened, whether it still holds them or not (`ended: "close"`). */
   private readonly opened = new Map<string, Set<Page>>();
   /** The closes of ended sessions' tabs still under way (`ended: "close"`). */
-  private readonly closing = new Set<Promise<void>>();
+  private readonly closing = new Set<Closing>();
   /** Sessions whose call is `browser_tabs new`: the tab it ends on is one they opened. */
   private readonly opening = new Set<string>();
   private readonly watched = new WeakSet<Page>();
@@ -173,6 +201,7 @@ export class TabSharing {
    */
   async before(
     session: string,
+    call: number,
     name: string,
     args: Record<string, unknown>,
     view: SessionView,
@@ -180,9 +209,11 @@ export class TabSharing {
   ): Promise<string | undefined> {
     const ctx = backendContext(view.backend);
     if (!ctx) return undefined;
-    // A tab that closes while a call reads the tab list fails the call: closes that began before it
-    // end first.
-    await Promise.all(this.closing);
+    // A tab that closes while a call reads the tab list fails the call: the closes of sessions that
+    // ended before it began end first.
+    const closes = [...this.closing].filter((c) => call >= c.from).map((c) => c.done);
+    if (closes.length && !(await settledUnlessAborted(Promise.all(closes), signal)))
+      return "The call was cancelled while it waited for the tabs of an ended agent session to close.";
     await ctx.ensureBrowserContext();
     this.prune(session);
     if (name === "browser_tabs") {
@@ -261,22 +292,54 @@ export class TabSharing {
     this.opening.delete(session);
     const opened = this.opened.get(session) ?? new Set<Page>();
     this.opened.delete(session);
-    if (this.options.policy.ended === "close") {
-      // The tabs it opened, even those its locks let go of while it was idle, unless another
-      // session took one since: checked right before each close. Never a tab the person opened.
-      const closes = (async () => {
-        for (const page of opened) {
-          if (page.isClosed() || this.openedBy.get(page) !== session) continue;
-          const holder = this.locks.holder(page);
-          if (holder !== undefined && holder !== session) continue;
-          if ((this.usedBy.get(page) ?? session) !== session) continue;
-          await page.close().catch(() => {});
-        }
-      })();
-      this.closing.add(closes);
-      await closes.finally(() => this.closing.delete(closes));
-    }
+    if (this.options.policy.ended === "close") await this.closeEnded(session, opened);
     await this.dropView(session);
+  }
+
+  /**
+   * Closes the tabs `session` opened, even those its locks let go of while it was idle, unless
+   * another session took one since: checked right before each close. Never a tab the person opened.
+   * The other sessions' calls already under way read the tabs, so they end first; calls that begin
+   * meanwhile wait for the closes, up to the lock wait (`tabLocks.waitMs`).
+   */
+  private async closeEnded(session: string, opened: Set<Page>): Promise<void> {
+    const from = this.locks.nextCall;
+    const inFlight = this.locks.othersInFlight(session);
+    const work = (async () => {
+      await Promise.all(inFlight);
+      const failed: string[] = [];
+      for (const page of opened) {
+        if (page.isClosed() || this.openedBy.get(page) !== session) continue;
+        const holder = this.locks.holder(page);
+        if (holder !== undefined && holder !== session) continue;
+        if ((this.usedBy.get(page) ?? session) !== session) continue;
+        await page.close().catch((error: unknown) => failed.push((error as Error).message));
+      }
+      if (failed.length)
+        this.options.log(
+          `could not close ${failed.length} tab${failed.length === 1 ? "" : "s"} of ${sessionLabel(session)} after it ended: ${failed[0]}`,
+        );
+    })();
+    let timer: NodeJS.Timeout | undefined;
+    const bounded = Promise.race([
+      work,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(() => {
+          this.options.log(
+            `closing the tabs of ${sessionLabel(session)} after it ended took over ${this.options.policy.waitMs} ms; other calls no longer wait for it`,
+          );
+          resolve();
+        }, this.options.policy.waitMs);
+      }),
+    ]);
+    const entry: Closing = { from, done: bounded };
+    this.closing.add(entry);
+    try {
+      await bounded;
+    } finally {
+      clearTimeout(timer);
+      this.closing.delete(entry);
+    }
   }
 
   /** `page` is a tab `session` opened. */

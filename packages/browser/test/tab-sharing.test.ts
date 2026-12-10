@@ -279,6 +279,27 @@ describe.skipIf(reason !== undefined)(reason ? `tab sharing (skipped: ${reason})
     for (const list of lists) expect(list).not.toContain("[a");
   }, 60_000);
 
+  it('answers the calls another session made before a session ended, with tabLocks.ended "close"', async () => {
+    addIdentity("inflight", process.env);
+    writeIdentitySettings("inflight", { sharing: "tabs", tabLocks: { ended: "close" } }, process.env);
+    const client = await start(null, undefined, "inflight");
+    await ok(client, B, "browser_navigate", { url: `${web.url}/b` });
+    // The end lands a few milliseconds after B's calls began: they are reading the tabs when A's start to close.
+    for (const [i, delay] of [1, 3, 8].entries()) {
+      const ending = `${A.slice(0, -1)}${i}`;
+      await ok(client, ending, "browser_navigate", { url: `${web.url}/a` });
+      for (let k = 0; k < 6; k++) await ok(client, ending, "browser_tabs", { action: "new", url: `${web.url}/a${k}` });
+      const calls = [
+        as(client, B, "browser_tabs", { action: "list" }),
+        as(client, B, "browser_tabs", { action: "list" }),
+        as(client, B, "browser_evaluate", { function: "() => document.title" }),
+      ];
+      await new Promise((r) => setTimeout(r, delay));
+      await client.notification({ method: SESSION_ENDED_METHOD, params: { session: ending } } as never);
+      for (const r of await Promise.all(calls)) expect(r.isError, `${delay} ms: ${r.text}`).toBe(false);
+    }
+  }, 90_000);
+
   it("takes the lock wait and the idle release from the identity's identity.json", async () => {
     addIdentity("locks", process.env);
     writeIdentitySettings("locks", { sharing: "tabs", tabLocks: { wait: "300ms", release: "2m" } }, process.env);
