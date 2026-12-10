@@ -1,3 +1,4 @@
+import { chmodSync, readFileSync } from "node:fs";
 import { type Server, createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -251,6 +252,43 @@ describe.skipIf(reason !== undefined)(
       assertClean(filled.text, [sent]);
       expect(base32Decode(TOTP_SECRET).length).toBe(20);
     }, 120_000);
+
+    it.skipIf(process.platform === "win32")(
+      "asks the one-time code helper for a code the site sent, when the vault holds no TOTP secret",
+      async () => {
+        const web = await site();
+        onTestFinished(() => web.close());
+        await store("mailed", web.url);
+        vaultSetSubmit("mailed", "auto", { env: sb.env });
+        const seen = join(sb.home, "seen");
+        const helper = join(sb.home, "bin", "codes");
+        sb.write(
+          "bin/codes",
+          `#!/bin/sh\necho "$1 $2 $TURNO_BROWSER_IDENTITY $TURNO_BROWSER_ORIGIN" > "${seen}"\n[ -f "${sb.home}/no-code" ] || echo 583920\n`,
+        );
+        chmodSync(helper, 0o755);
+        sb.env.TURNO_BROWSER_CODE_HELPER = `command:${helper}`;
+        const client = await start("mailed");
+        await call(client, "browser_navigate", { url: `${web.url}/code` });
+        const filled = await call(client, "browser_login", { site: "local" });
+        expect(filled.error, filled.text).toBe(false);
+        expect(filled.text).toMatch(/Filled the one-time code/);
+        expect(new URLSearchParams(web.posted[0]).get("otp")).toBe("583920");
+        expect(readFileSync(seen, "utf8").trim()).toBe(`code local mailed ${web.url}`);
+        assertClean(filled.text, ["583920"]);
+
+        // No code came: an error that says so, nothing filled or sent.
+        sb.write("no-code", "");
+        await call(client, "browser_navigate", { url: `${web.url}/code` });
+        const none = await call(client, "browser_login", { site: "local" });
+        expect(none.error).toBe(true);
+        expect(none.text).toMatch(
+          /nothing to fill on http:\/\/127\.0\.0\.1:\d+: the one-time code \(the one-time code helper had none\)/,
+        );
+        expect(web.posted).toHaveLength(1);
+      },
+      120_000,
+    );
 
     it("types the values key by key when humanize is on, and still no result shows one", async () => {
       const web = await site();

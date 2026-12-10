@@ -4,6 +4,7 @@ import type { IdentityRef } from "./engine.js";
 import type { HumanInput } from "./human-input.js";
 import type { IdentityPolicy } from "./policy.js";
 import type { Redactor, VaultGuard } from "./redact.js";
+import { codeFromHelper, codeHelper } from "./code-helper.js";
 import { totp, totpSecondsLeft } from "./totp.js";
 import type { TurnoTool } from "./tools.js";
 import { type ToolSchema, upstream } from "./upstream.js";
@@ -31,6 +32,8 @@ import type { VaultAuthenticators } from "./virtual-authenticator.js";
  * - A site that holds passkeys signs in with one instead (`login-passkey.ts`), when the method
  *   asks for it, or by default (`auto`) when the page offers a passkey sign-in or the site has no
  *   password.
+ * - A one-time code comes from the site's TOTP secret, or, without one, from the one-time code
+ *   helper `TURNO_BROWSER_CODE_HELPER` names (`code-helper.ts`), for a code sent by email or SMS.
  */
 
 /** What the host gives `browser_login`. */
@@ -115,6 +118,11 @@ export const PRESSED = "Pressed Enter";
 const CODE_REDACT_MS = 10 * 60_000;
 /** A code with less than this left is not used; the tool waits for the next one. */
 const MIN_CODE_SECONDS = 3;
+/**
+ * Without an earlier fill of the site on this server, a code the helper finds may be this old: the
+ * person or the agent may have sent the password a few minutes before.
+ */
+const CODE_LOOKBACK_MS = 10 * 60_000;
 
 function schema(): ToolSchema {
   const z = upstream().utils.z;
@@ -129,7 +137,7 @@ function schema(): ToolSchema {
     name: "browser_login",
     title: "Fill a sign-in form from the vault",
     description: [
-      "Fill the sign-in form of the current page with the username, password and current one-time code stored for a site in this browser identity's vault.",
+      "Fill the sign-in form of the current page with the username, password and current one-time code stored for a site in this browser identity's vault (a code sent by email or SMS comes from the person's one-time code helper, when they set one; the call then waits for it).",
       "You name the site; the values are never shown to you, and they are hidden from every later result of this server.",
       "The current page must be on the site's own sign-in page (the origins it was stored with).",
       "Fields found on the page are filled (a two-step sign-in needs one call per step), then submitted unless the identity turned that off: click the sign-in button yourself only if the result says nothing was submitted.",
@@ -212,6 +220,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** The tool. Its schema is built on first use, so importing the registry does not load the bundle. */
 export function loginTool(): TurnoTool {
   let built: ToolSchema | undefined;
+  /** When this server last filled each site's sign-in: a one-time code sent before is an old one. */
+  const lastFill = new Map<string, Date>();
   return {
     get schema() {
       built ??= schema();
@@ -323,14 +333,31 @@ export function loginTool(): TurnoTool {
           fields.delete("code");
           skipped.push("the one-time code (the identity's policy turns TOTP off)");
         } else if (!credential.totp) {
-          fields.delete("code");
-          skipped.push("the one-time code (no TOTP secret is stored for this site)");
+          const helper = codeHelper(env);
+          if (!helper) {
+            fields.delete("code");
+            skipped.push(
+              "the one-time code (no TOTP secret is stored for this site, and no one-time code helper is set)",
+            );
+          } else {
+            const since = lastFill.get(siteKey) ?? new Date(Date.now() - CODE_LOOKBACK_MS);
+            code = await codeFromHelper(
+              helper,
+              { identity: id, site: siteKey, origin: safeOrigin(page.url()), since },
+              env,
+            );
+            if (!code) {
+              fields.delete("code");
+              skipped.push("the one-time code (the one-time code helper had none)");
+            }
+          }
         } else {
           const left = totpSecondsLeft(credential.totp);
           if (left < MIN_CODE_SECONDS) await sleep(left * 1000 + 200);
           code = totp(credential.totp);
         }
       }
+      if (!fields.size) throw new VaultError(`nothing to fill on ${safeOrigin(page.url())}: ${skipped.join("; ")}`);
       await vault.beforeFill?.(page);
       // Redact first: from here on no result or error of this server shows a value.
       vault.redactor.add(credential.username, `${siteKey} username`);
@@ -360,6 +387,8 @@ export function loginTool(): TurnoTool {
         lastField = found;
       }
 
+      if (filled.includes("username") || filled.includes("password"))
+        lastFill.set(siteKey, new Date(Date.now() - 5_000));
       const names = filled.map((f) => (f === "code" ? "one-time code" : f));
       const lines = [
         `Filled the ${list(names)} of "${siteKey}" from the vault of identity "${id}" on ${safeOrigin(page.url())}. The values are hidden as [vault: ...] in every result.`,

@@ -26,6 +26,7 @@ import { SAID_APART, defaultLines } from "./defaults.js";
 import { effectiveSettings } from "./effective.js";
 import { identityDir, isValidIdentityId } from "./ids.js";
 import { defaultChromeUserDataDir, parseAttachTarget, readAttachEndpoint } from "./engine-attach.js";
+import { CODE_HELPER_VAR, codeHelper } from "./code-helper.js";
 import {
   type LightpandaInfo,
   findLightpanda,
@@ -357,6 +358,23 @@ function storeFor(
 }
 
 /** Which secret store holds the vault and the keychain: items on this machine, and where. */
+/** The one-time code helper `browser_login` asks for emailed or texted codes, when one is set. */
+function codeHelperCheck(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): DoctorCheck[] {
+  try {
+    const bin = codeHelper(env, platform);
+    return bin ? [{ area: "system", level: "ok", text: `one-time code helper: ${bin}` }] : [];
+  } catch (err) {
+    return [
+      {
+        area: "system",
+        level: "fail",
+        text: `one-time code helper unusable: ${(err as Error).message}`,
+        manual: `set ${CODE_HELPER_VAR}=command:<absolute path of an executable helper>, or unset it`,
+      },
+    ];
+  }
+}
+
 function secretStoreCheck(env: NodeJS.ProcessEnv, platform: NodeJS.Platform, opts: DoctorOptions): DoctorCheck {
   const { store, problem } = storeFor(env, platform, opts);
   if (problem)
@@ -1113,6 +1131,7 @@ async function collect(
     ...systemChecks(env, platform, opts.xDisplays, opts.xvfb),
     ...xvfbChecks((opts.procTable ?? readProcTable)()),
     secretStoreCheck(env, platform, opts),
+    ...codeHelperCheck(env, platform),
     await memoryCheck(opts.memory ?? memoryPressureProbe()),
   );
   const ids = identityIds(env);

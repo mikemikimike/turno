@@ -627,7 +627,7 @@ const HELPER_TIMEOUT_MS = 60_000;
  * would otherwise keep the call waiting after the script itself was killed. On Windows
  * `taskkill /T` ends the tree. The helper has no terminal to prompt on.
  */
-function runHelper(
+export function runHelper(
   bin: string,
   args: string[],
   env: NodeJS.ProcessEnv,

@@ -490,6 +490,13 @@ export const DOCTOR_CHECKS = [
     why: "A turno-browser-mcp with the virtual display on was killed before it could stop the Xvfb it started. The next server that starts a virtual display stops it too.",
   },
   {
+    id: "browser-code-helper-unusable",
+    source: BROWSER,
+    match: "one-time code helper unusable",
+    title: "The one-time code helper cannot run",
+    why: "TURNO_BROWSER_CODE_HELPER names the program browser_login asks for a code a site sends by email or SMS. Its value must be command: followed by the absolute path of an executable file; turno refuses any other value instead of signing in without the code.",
+  },
+  {
     id: "browser-display-not-set",
     source: BROWSER,
     match: "DISPLAY is not set, but an X server is running here",

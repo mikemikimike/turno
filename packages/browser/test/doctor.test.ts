@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -195,6 +195,27 @@ describe("browser doctor: Chrome and the system", () => {
         auto: true,
       });
   });
+
+  it.skipIf(process.platform === "win32")(
+    "reports the one-time code helper, and fails on one it cannot run",
+    async () => {
+      expect(find((await doctor()).checks, "system", /one-time code helper/)).toBeUndefined();
+      sb.write("bin/codes", "#!/bin/sh\necho 123456\n");
+      const bin = `${sb.home}/bin/codes`;
+      chmodSync(bin, 0o755);
+      const ok = await doctor({ env: { ...sb.env, TURNO_BROWSER_CODE_HELPER: `command:${bin}` } });
+      expect(find(ok.checks, "system", /one-time code helper/)).toEqual({
+        area: "system",
+        level: "ok",
+        text: `one-time code helper: ${bin}`,
+      });
+      const bad = await doctor({ env: { ...sb.env, TURNO_BROWSER_CODE_HELPER: "command:codes" } });
+      expect(find(bad.checks, "system", /one-time code helper/)).toMatchObject({
+        level: "fail",
+        text: expect.stringMatching(/^one-time code helper unusable: .*needs the absolute path/),
+      });
+    },
+  );
 
   it("names the secret store in use, with the folder of the Windows DPAPI files", async () => {
     const mac = await doctor({ secrets: memoryStore([]) });

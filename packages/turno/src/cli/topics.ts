@@ -96,6 +96,10 @@ const ENVIRONMENT: readonly { title: string; rows: readonly (readonly [string, s
         "on: on Linux without a display, each turno-browser server that is not headless starts an Xvfb of its own for a headed Chrome (same as --virtual-display)",
       ],
       ["TURNO_XVFB_PATH", "the Xvfb that virtual display runs (default: Xvfb on PATH)"],
+      [
+        "TURNO_BROWSER_CODE_HELPER",
+        "command:<absolute path>: the program browser_login asks for a one-time code a site sends by email or SMS, when the vault holds no TOTP secret for it",
+      ],
     ],
   },
   {

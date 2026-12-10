@@ -49,6 +49,7 @@ This page lists every environment variable turno reads. `turno help environment`
 | `TURNO_BROWSER_NOTIFY` | off: turno-browser shows no notification of the system, for any identity |
 | `TURNO_BROWSER_VIRTUAL_DISPLAY` | on: on Linux without a display, each turno-browser server that is not headless starts an Xvfb of its own for a headed Chrome (same as --virtual-display) |
 | `TURNO_XVFB_PATH` | the Xvfb that virtual display runs (default: Xvfb on PATH) |
+| `TURNO_BROWSER_CODE_HELPER` | command:&lt;absolute path&gt;: the program browser_login asks for a one-time code a site sends by email or SMS, when the vault holds no TOTP secret for it |
 
 ## Set by turno for the agents it starts (read them, do not set them)
 
@@ -167,6 +168,9 @@ How turno behaves:
                              own for a headed Chrome (same as --virtual-display)
   TURNO_XVFB_PATH            the Xvfb that virtual display runs (default: Xvfb
                              on PATH)
+  TURNO_BROWSER_CODE_HELPER  command:<absolute path>: the program browser_login
+                             asks for a one-time code a site sends by email or
+                             SMS, when the vault holds no TOTP secret for it
 
 Set by turno for the agents it starts (read them, do not set them):
   TURNO_PROFILE            the profile a launcher opened
