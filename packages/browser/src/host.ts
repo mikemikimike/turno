@@ -7,7 +7,8 @@ import { fileURLToPath } from "node:url";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import type { BrowserContext, Page } from "patchright-core";
+import type { BrowserContext, Frame, Page } from "patchright-core";
+import { boundSnapshots, frameName } from "./frame-answer.js";
 import { type PressureLevel, type PressureProbe, memoryPressureProbe } from "turno-core/memory";
 import type { SecretStore } from "turno-core/secrets";
 import { CallToolRequestSchema, type CallToolResult, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -569,6 +570,8 @@ class SessionBackend extends EventEmitter implements ServerBackend {
   /** That read mode runs with humanize off, told once per server in the next result. */
   private readModeNote: string | undefined;
   private readModeNoted = false;
+  /** Child frames found silent per page, until the next result of a call on that page. */
+  private readonly silentFrames = new Map<Page, Set<string>>();
   /** Each client session's flow recorder: a recording belongs to the session that started it. */
   private readonly recorders = new Map<string, FlowRecorder>();
   /** The agent name each client session's calls came with (mcpd, a shared host), for the cursor. */
@@ -853,6 +856,8 @@ class SessionBackend extends EventEmitter implements ServerBackend {
       const mask = (page: Page) => {
         if (masked.has(page)) return;
         masked.add(page);
+        // First, so the masking's own read of the fields runs inside the bounded snapshot.
+        boundSnapshots(page, (frames) => this.noteSilentFrames(page, frames));
         maskSnapshots(page, (fields) => this.noteFields(page, fields));
         // Upstream listens for dialogs on every page already, so these change nothing for the page.
         page.on("dialog", () => this.dialogs.set(page, (this.dialogs.get(page) ?? 0) + 1));
@@ -1141,6 +1146,8 @@ class SessionBackend extends EventEmitter implements ServerBackend {
       // not allow) still says how the passkey prompt went.
       const notes = (await this.current?.catch(() => undefined))?.passkeys?.takeNotes() ?? [];
       result = withPasskeyNotes(result, notes, json);
+      const framesNote = this.takeSilentFramesNote(await this.currentPageOf(session ?? DIRECT_SESSION));
+      if (framesNote) result = withTrailer(result, "Frames", framesNote, "frames", json);
       if (this.exitNote) {
         result = withTrailer(result, "Proxy", this.exitNote, "proxy", json);
         this.exitNote = undefined;
@@ -1265,6 +1272,23 @@ class SessionBackend extends EventEmitter implements ServerBackend {
   }
 
   /** Values of a page's sensitive fields join the redactor, shown as `[sensitive field]`. */
+  /** Child frames that did not answer during a snapshot of `page`, for that session's result. */
+  private noteSilentFrames(page: Page, frames: readonly Frame[]): void {
+    const names = this.silentFrames.get(page) ?? new Set<string>();
+    for (const f of frames) names.add(frameName(f));
+    this.silentFrames.set(page, names);
+    page.once("close", () => this.silentFrames.delete(page));
+  }
+
+  /** The note for the silent frames seen on `page` since the last one, once. */
+  private takeSilentFramesNote(page: Page | undefined): string | undefined {
+    const names = page ? this.silentFrames.get(page) : undefined;
+    if (!page || !names?.size) return undefined;
+    this.silentFrames.delete(page);
+    const list = [...names].slice(0, 5).map((n) => `- ${n}`);
+    return `A frame on this page does not answer (its script runs without a pause), so its content is left out of the snapshot and its fields are not read:\n${list.join("\n")}`;
+  }
+
   private noteFields(page: Page, fields: readonly PageField[]): void {
     this.fieldsRead.set(page, performance.now());
     for (const f of fields)

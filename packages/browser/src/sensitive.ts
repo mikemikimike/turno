@@ -1,3 +1,4 @@
+import { type ProbeFrame, unlessSilent } from "./frame-answer.js";
 import type { Frame, Page } from "patchright-core";
 
 /**
@@ -138,7 +139,14 @@ function readFrame(frame: Frame): Promise<PageField[]> {
  * frame, in parallel. A frame that cannot be read (navigating, detached) is skipped.
  */
 export async function pageFields(page: Page): Promise<PageField[]> {
-  const frames = await Promise.all(page.frames().map((f) => readFrame(f).catch(() => [] as PageField[])));
+  const main = page.mainFrame();
+  // A child frame that does not answer (`frame-answer.ts`) would hold the read for good: skipped.
+  const frames = await Promise.all(
+    page.frames().map((f) => {
+      const read = () => readFrame(f).catch(() => [] as PageField[]);
+      return f === main ? read() : unlessSilent(f as unknown as ProbeFrame, read, [] as PageField[]);
+    }),
+  );
   return frames.flat().map((f) => {
     const kind = fieldKind(f);
     return kind ? { ...f, kind } : f;
@@ -291,10 +299,11 @@ export async function typesIntoSensitive(
   } else if (
     tool === "browser_press_sequentially" ? typeof args.text === "string" && args.text : typesCharacter(args.key)
   ) {
+    const main = page.mainFrame();
     for (const frame of page.frames()) {
-      const kind = fieldKind(
-        (await focusedInfo(frame).catch(() => undefined)) ?? { type: "", autocomplete: "", name: "", id: "" },
-      );
+      const read = () => focusedInfo(frame).catch(() => undefined);
+      const info = frame === main ? await read() : await unlessSilent(frame as unknown as ProbeFrame, read, undefined);
+      const kind = fieldKind(info ?? { type: "", autocomplete: "", name: "", id: "" });
       if (sensitiveKind(kind)) return kind;
     }
     return undefined;

@@ -1,3 +1,4 @@
+import { answers, knownSilent, type ProbeFrame } from "./frame-answer.js";
 import type { UpstreamTab } from "./upstream.js";
 
 /**
@@ -517,13 +518,25 @@ async function domQuiet(
   quietFrames: number = QUIET_FRAMES,
 ): Promise<"quiet" | "busy" | "gone"> {
   if (page.isClosed()) return "gone";
-  const frames = page.frames().slice(0, MAX_FRAMES);
+  // A child frame that does not answer a trivial script (`frame-answer.ts`) is not asked again.
+  const frames = page
+    .frames()
+    .filter((f, i) => i === 0 || !knownSilent(f as unknown as ProbeFrame))
+    .slice(0, MAX_FRAMES);
   const arg = { frames: quietFrames, maxMs: Math.max(1, Math.round(maxMs)) };
   const looks = await Promise.all(
     frames.map(async (frame, i) => {
       try {
         // The fourth argument is patchright's: true runs it in the utility world.
-        return (await frame.evaluate(stillFor, arg, undefined, true)) ? "quiet" : "busy";
+        const check = frame.evaluate(stillFor, arg, undefined, true).then((still) => (still ? "quiet" : "busy"));
+        if (i === 0) return await check;
+        // A child that does not answer within FRAME_ANSWER_MS is silent, and counts as still: a
+        // frame whose renderer is busy for good would hold the action until its ceiling.
+        const silent = answers(frame as unknown as ProbeFrame).then((ok) =>
+          ok ? new Promise<never>(() => {}) : ("quiet" as const),
+        );
+        check.catch(() => {});
+        return await Promise.race([check, silent]);
       } catch {
         // A child frame that went away does not make the page busy; the top document does.
         return i === 0 ? "gone" : "quiet";

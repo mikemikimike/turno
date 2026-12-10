@@ -159,6 +159,28 @@ while a dialog is open (the dialog task was left out, so that one never runs).
 not be in the result yet: wait for it with `browser_wait_for`. Camoufox and read mode keep
 Playwright's wait.
 
+### A frame that never answers
+
+A cross-site iframe whose script runs without a pause (a busy loop in an ad or a widget) runs in
+its own Chrome process: the page around it keeps working, but the frame never answers a script
+again. Everything that reads every frame would wait with it: Playwright's snapshot retries the
+frame until its 30-second timeout, and turno's read of the page's password and code fields never
+returned. Before such a read, turno asks each child frame for a trivial script, in an isolated
+world the page cannot see; a frame that has not answered within a second counts as silent until
+it does. A silent frame is left out of the snapshot (taken with a 2-second limit instead of 30),
+of the field read and of the wait after an action, and the result names it:
+
+```
+### Frames
+A frame on this page does not answer (its script runs without a pause), so its content is left out of the snapshot and its fields are not read:
+- https://ads.example/slot
+```
+
+On a local page with such a frame (2026-12-10, Chrome 159 headless, a Linux VM with 8 cores and
+a load average of about 10, `test/silent-frame.test.ts`), `browser_snapshot` took about 3.0 s
+and a click about 2.3 s, where before both waited past the test's 60-second limit; the wait after
+a click that sent one request took about 1.1 s instead of its 6.1-second ceiling.
+
 ## From the shell
 
 Coding agents that prefer shell commands to MCP tools, and people at a terminal, can drive an
