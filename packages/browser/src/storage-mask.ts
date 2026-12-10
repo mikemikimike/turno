@@ -83,7 +83,7 @@ function tokenRuns(value: string): string[] {
 }
 
 /** True when a value holds a run that looks random (a session identifier, a token, a JWT). */
-function tokenLike(value: string): boolean {
+export function tokenLike(value: string): boolean {
   return tokenRuns(value).length > 0;
 }
 
@@ -94,7 +94,7 @@ const CREDENTIAL_WORD =
 const CREDENTIAL_JOINED = /loggedin|session|csrf|xsrf|authtoken|accesstoken|refreshtoken|idtoken/;
 
 /** True when a cookie or storage key name reads like a credential. */
-function credentialKey(name: string): boolean {
+export function credentialKey(name: string): boolean {
   if (credentialName(name)) return true;
   const words = wordsOf(name);
   return words.some((w) => CREDENTIAL_WORD.test(w)) || CREDENTIAL_JOINED.test(words.join(""));

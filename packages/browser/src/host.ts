@@ -90,6 +90,7 @@ import { NavigationGuard } from "./policy-guard.js";
 import { FlowRecorder, type PendingStep } from "./recorder.js";
 import { Recording, tracesTmpDir } from "./recordings.js";
 import { Redactor, SCRIPT_TOOLS, VaultGuard } from "./redact.js";
+import { UrlMask } from "./url-mask.js";
 import { StorageGuard } from "./storage-guard.js";
 import { type SystemProxy, systemProxy } from "./system-proxy.js";
 import { type ExitProxy, checkExit } from "./exit-geo.js";
@@ -422,6 +423,34 @@ function hostOf(url: string): string {
   } catch {
     return url;
   }
+}
+
+/**
+ * A call's arguments with the URL credentials the agent was shown masked put back, in every
+ * `url` argument at any depth (a navigation, a new tab, a batch step): the agent can open a link
+ * it read without ever reading its token (`url-mask.ts`).
+ */
+function withUrlsRestored<T>(value: T, redactor: Redactor): T {
+  return mapUrls(value, (url) => redactor.restoreUrl(url));
+}
+
+/** The same arguments with their URL credentials masked again: what a recorded flow keeps on disk. */
+function withUrlsMasked<T>(value: T, redactor: Redactor): T {
+  return mapUrls(value, (url) => redactor.text(url));
+}
+
+/** `value` with `fn` applied to every string under a `url` key, at any depth. */
+function mapUrls<T>(value: T, fn: (url: string) => string): T {
+  if (Array.isArray(value)) return value.map((v) => mapUrls(v, fn)) as T;
+  if (!value || typeof value !== "object") return value;
+  let changed = false;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value)) {
+    const next = k === "url" && typeof v === "string" ? fn(v) : mapUrls(v, fn);
+    if (next !== v) changed = true;
+    out[k] = next;
+  }
+  return changed ? (out as T) : value;
 }
 
 /** A result's text parts with credentials replaced (`network-redact.ts`). */
@@ -1111,11 +1140,19 @@ class SessionBackend extends EventEmitter implements ServerBackend {
     const trace: GateTrace = {};
     // The vault's values join the redactor before anything this call returns can show one.
     await this.host.vaultRedaction?.refresh();
-    const refused = this.refusePolicy(name, args);
+    // The arguments as the agent wrote them, masks and all: what the live view's timeline shows.
+    const shown = args;
+    let refused: string | undefined;
+    try {
+      args = withUrlsRestored(args, this.host.redactor);
+    } catch (error) {
+      refused = (error as Error).message;
+    }
+    refused ??= this.refusePolicy(name, args);
     if (refused)
       return this.noteStep(
         name,
-        args,
+        shown,
         session,
         at,
         started,
@@ -1160,7 +1197,7 @@ class SessionBackend extends EventEmitter implements ServerBackend {
         !!(args._meta as { json?: boolean } | undefined)?.json,
       );
     // Every result and error of this server leaves through the redactor.
-    return this.noteStep(name, args, session, at, started, trace, this.host.redactor.result(result));
+    return this.noteStep(name, shown, session, at, started, trace, this.host.redactor.result(result));
   }
 
   /** A browser call's line in the live view's timeline, from its redacted result. */
@@ -1784,7 +1821,14 @@ class SessionBackend extends EventEmitter implements ServerBackend {
     options: { snapshot?: boolean; fromSecretStore?: boolean; step?: boolean } = {},
     session?: string,
   ): Promise<ToolResult> {
-    // A batch, a replay or an act run calls stock tools here (`step`): the policy checks each step.
+    // A batch, a replay or an act run calls stock tools here (`step`): the policy checks each
+    // step, and a replayed flow's URL marks go back as a call's do (an unknown one is an error).
+    if (options.step)
+      try {
+        args = withUrlsRestored(args, this.host.redactor);
+      } catch (error) {
+        return errorResult((error as Error).message, !!(args._meta as { json?: boolean } | undefined)?.json);
+      }
     const refusal = this.host.engine.refuse?.(name, this.host.identity) ?? this.refusePolicy(name, args);
     if (refusal) return errorResult(refusal, !!(args._meta as { json?: boolean } | undefined)?.json);
     const running = await this.browser();
@@ -1994,7 +2038,10 @@ class SessionBackend extends EventEmitter implements ServerBackend {
     // While a trace records, a value the person typed since the last call is known before it is traced.
     if (recording && page) await this.readFields(page);
     const recorder = this.recorderFor(session);
-    const pending = recorder?.active ? await recorder.capture(name, args, page).catch(() => undefined) : undefined;
+    // A recorded flow keeps a URL's credentials masked, as the agent read them: not on disk.
+    const pending = recorder?.active
+      ? await recorder.capture(name, withUrlsMasked(args, this.host.redactor), page).catch(() => undefined)
+      : undefined;
     const secretHook = this.secretHook(recording);
     if (secretHook && page && (name === "browser_type" || name === "browser_fill_form")) {
       const vault = await recorder?.vaultValues();
@@ -2691,7 +2738,9 @@ async function afterIdentityLaunch(
   const record = await runHealthCheck(launched.context as unknown as HealthContext, check);
   writeHealth(id, env, record);
   if (record.status === "needs_auth") {
-    process.stderr.write(`turno-browser-mcp: ${id} needs a new sign-in (${record.detail} at ${record.url})\n`);
+    process.stderr.write(
+      `turno-browser-mcp: ${id} needs a new sign-in (${record.detail} at ${new UrlMask().text(record.url)})\n`,
+    );
     if (!detected) throw new Error(needsAuthMessage(id, record));
   }
 }

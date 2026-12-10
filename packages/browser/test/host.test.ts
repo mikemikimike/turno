@@ -300,6 +300,8 @@ function idleEngine(idleTimer: IdleTimerLike): Engine {
         url: () => "about:blank",
         isClosed: () => false,
         close: async () => {},
+        frames: () => [],
+        mainFrame: () => undefined,
       });
       const context = Object.assign(new EventEmitter(), {
         pages: () => [page],

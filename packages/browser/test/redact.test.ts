@@ -42,6 +42,25 @@ describe("the vault redactor", () => {
     expect(r.text("code 123456 ab", 500)).toBe("code [vault: github one-time code] ab");
     expect(r.text("code 123456", 2000)).toBe("code 123456");
   });
+
+  it("hides a vault username in a URL's query as a whole word, and masks the URL's credentials around it", () => {
+    const r = new Redactor();
+    r.addName("jsmith", "app username");
+    const token = "Ab3dE5fG7hJ9kL1mN2pQ";
+    const out = r.text(
+      [
+        `Page URL: https://app.example/users?user=jsmith&session=${token}&page=2`,
+        `<a href="dl?who=JSmith&token=${token}">Get</a>`,
+        "https://app.example/users?user=jsmithson&page=2",
+      ].join("\n"),
+    );
+    expect(out).not.toContain(token);
+    expect(out).not.toMatch(/user=jsmith&|who=JSmith/);
+    expect(out).toMatch(/\?user=\[vault: app username\]&session=\[masked:[\w-]+\]&page=2/);
+    expect(out).toMatch(/dl\?who=\[vault: app username\]&token=\[masked:[\w-]+\]/);
+    // Another name that starts with it is a different word.
+    expect(out).toContain("?user=jsmithson&page=2");
+  });
 });
 
 describe("browser_login's recording guard", () => {
