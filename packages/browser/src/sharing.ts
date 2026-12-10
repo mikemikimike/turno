@@ -93,6 +93,12 @@ export class TabSharing {
   private readonly working = new Map<string, Page>();
   /** The last session that held each tab: a tab another session left is not a fresh start. */
   private readonly usedBy = new WeakMap<Page, string>();
+  /** The session that opened each tab (a new tab, or a popup of its own): not the person's. */
+  private readonly openedBy = new WeakMap<Page, string>();
+  /** The tabs each session opened, whether it still holds them or not (`ended: "close"`). */
+  private readonly opened = new Map<string, Set<Page>>();
+  /** Sessions whose call is `browser_tabs new`: the tab it ends on is one they opened. */
+  private readonly opening = new Set<string>();
   private readonly watched = new WeakSet<Page>();
   private disposed = false;
 
@@ -156,7 +162,7 @@ export class TabSharing {
     const opener = await page.opener().catch(() => null);
     if (!opener) return;
     const holder = this.locks.holder(opener);
-    if (holder !== undefined) this.claim(holder, page);
+    if (holder !== undefined && this.claim(holder, page)) this.noteOpened(holder, page);
   }
 
   /**
@@ -181,9 +187,20 @@ export class TabSharing {
         // A missing index is upstream's error ("Tab 7 not found").
         return target ? await this.lock(session, ctx, target, signal) : undefined;
       }
-      if (args.action === "new") return undefined;
+      if (args.action === "new") {
+        this.opening.add(session);
+        return undefined;
+      }
     }
-    const page = this.pick(session, ctx) ?? (await ctx.newTab()).page;
+    let page = this.pick(session, ctx);
+    // A blank tab nobody worked in (the browser's first tab) is the session's from here on; a tab
+    // the person opened on a page of theirs is not.
+    if (page && !this.usedBy.has(page) && !this.openedBy.has(page) && page.url() === "about:blank")
+      this.noteOpened(session, page);
+    if (!page) {
+      page = (await ctx.newTab()).page;
+      this.noteOpened(session, page);
+    }
     this.select(ctx, page);
     return await this.lock(session, ctx, page, signal);
   }
@@ -193,7 +210,9 @@ export class TabSharing {
     const ctx = backendContext(view.backend);
     if (!ctx) return;
     const page = ctx.currentTab()?.page;
+    const opening = this.opening.delete(session);
     if (page && !page.isClosed() && this.claim(session, page)) {
+      if (opening && !this.openedBy.has(page)) this.noteOpened(session, page);
       this.working.set(session, page);
       return;
     }
@@ -228,14 +247,35 @@ export class TabSharing {
 
   /**
    * mcpd said the session ended: its tabs are free. They stay open (the tab governor parks and
-   * closes them, and no new session starts in them), or close with `tabLocks.ended: "close"`.
+   * closes them, and no new session starts in them), or, with `tabLocks.ended: "close"`, the
+   * tabs the session opened close.
    */
   async endSession(session: string): Promise<void> {
-    const pages = this.locks.releaseSession(session);
+    this.locks.releaseSession(session);
     this.working.delete(session);
+    this.opening.delete(session);
+    const opened = this.opened.get(session) ?? new Set<Page>();
+    this.opened.delete(session);
+    if (this.options.policy.ended === "close")
+      // The tabs it opened, even those its locks let go of while it was idle, unless another
+      // session took one since: checked right before each close. Never a tab the person opened.
+      for (const page of opened) {
+        if (page.isClosed() || this.openedBy.get(page) !== session) continue;
+        const holder = this.locks.holder(page);
+        if (holder !== undefined && holder !== session) continue;
+        if ((this.usedBy.get(page) ?? session) !== session) continue;
+        await page.close().catch(() => {});
+      }
     await this.dropView(session);
-    if (this.options.policy.ended !== "close") return;
-    for (const page of pages) if (!page.isClosed()) await page.close().catch(() => {});
+  }
+
+  /** `page` is a tab `session` opened. */
+  private noteOpened(session: string, page: Page): void {
+    this.openedBy.set(page, session);
+    const pages = this.opened.get(session) ?? new Set<Page>();
+    this.opened.set(session, pages);
+    for (const p of pages) if (p.isClosed()) pages.delete(p);
+    pages.add(page);
   }
 
   /** Marks, in a tab list of a result, the tabs other sessions hold. */

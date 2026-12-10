@@ -69,6 +69,11 @@ turno-browser set school --tab-lock-ended close
 { "sharing": "tabs", "tabLocks": { "ended": "close" } }
 ```
 
+What closes are the tabs the session opened: new tabs, its popups, and the blank tab the browser
+starts with when the session was the first to work in it. That holds even when the session went
+idle and its locks let go of its tabs before it ended, but not for a tab another session worked
+in since, and never for a tab you opened yourself.
+
 A session that only went quiet (no call for the release time) keeps its tabs open either way,
 since it may come back to them.
 

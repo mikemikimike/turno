@@ -246,6 +246,25 @@ describe.skipIf(reason !== undefined)(reason ? `tab sharing (skipped: ${reason})
     expect(list).not.toContain("[a2]");
   }, 60_000);
 
+  it('closes the tabs of a session that went idle before it ended, with tabLocks.ended "close"', async () => {
+    addIdentity("idle", process.env);
+    writeIdentitySettings("idle", { sharing: "tabs", tabLocks: { ended: "close", release: "500ms" } }, process.env);
+    const client = await start(null, undefined, "idle");
+    await ok(client, A, "browser_navigate", { url: `${web.url}/a` });
+    // A goes idle past its release, and B's call lets go of A's tab before A ends.
+    await new Promise((r) => setTimeout(r, 900));
+    await ok(client, B, "browser_navigate", { url: `${web.url}/b` });
+    await client.notification({ method: SESSION_ENDED_METHOD, params: { session: A } } as never);
+    let list = "";
+    for (let i = 0; i < 40; i++) {
+      list = await ok(client, B, "browser_tabs", { action: "list" });
+      if (!list.includes("[a]")) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    expect(list).not.toContain("[a]");
+    expect(list).toMatch(/\(current\) \[b\]/);
+  }, 60_000);
+
   it("takes the lock wait and the idle release from the identity's identity.json", async () => {
     addIdentity("locks", process.env);
     writeIdentitySettings("locks", { sharing: "tabs", tabLocks: { wait: "300ms", release: "2m" } }, process.env);
