@@ -7,6 +7,7 @@ import {
   type StateCookie,
   type StorageState,
   cookieMaskReason,
+  listCookieLifetimes,
   maskCookieText,
   maskWebStorageText,
   secretStrings,
@@ -105,7 +106,10 @@ export class StorageGuard {
   maskResult(name: string, result: ToolResult, seen: StorageSeen): ToolResult {
     if (!STORAGE_READ_TOOLS.has(name)) return result;
     const mask = name.startsWith("browser_cookie_")
-      ? (t: string) => maskCookieText(t, seen.cookies)
+      ? (t: string) => {
+          const masked = maskCookieText(t, seen.cookies);
+          return name === "browser_cookie_list" ? listCookieLifetimes(masked, seen.cookies) : masked;
+        }
       : (t: string) => maskWebStorageText(t, name.startsWith("browser_localstorage_") ? seen.local : seen.session);
     return {
       ...result,

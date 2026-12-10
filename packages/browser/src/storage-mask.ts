@@ -245,6 +245,35 @@ export function maskCookieText(
 }
 
 /**
+ * The Result of browser_cookie_list with each line saying when its cookie expires
+ * (`expires: <UTC time>`), or `session` for a cookie that lives until Chrome closes: whether a
+ * sign-in outlives a restart of the browser depends on it. `cookies` is the context's cookies,
+ * read right after the call; a line whose cookie is not among them stays as it is.
+ */
+export function listCookieLifetimes(
+  text: string,
+  cookies: readonly { name: string; domain: string; path: string; [key: string]: unknown }[],
+): string {
+  return inResult(text, (result) =>
+    result
+      .split("\n")
+      .map((line) => {
+        const m = COOKIE_LINE.exec(line);
+        if (!m) return line;
+        const [, name, , domain, path] = m as unknown as [string, string, string, string, string];
+        const known = cookies.find((c) => c.name === name && c.domain === domain && c.path === path);
+        if (!known || typeof known.expires !== "number") return line;
+        const lifetime =
+          known.expires < 0
+            ? "session"
+            : `expires: ${new Date(Math.floor(known.expires) * 1000).toISOString().replace(".000Z", "Z")}`;
+        return `${line.slice(0, -1)}, ${lifetime})`;
+      })
+      .join("\n"),
+  );
+}
+
+/**
  * The Result of a localStorage or sessionStorage tool with each value masked. `items` are the
  * page's items read right after the call: a value may hold newlines, so each item is found
  * whole first; a remaining `key=value` line is masked by its own text.

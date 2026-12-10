@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   MASK,
   cookieMaskReason,
+  listCookieLifetimes,
   maskStorageValue,
   unmaskStorageState,
   unmaskStorageValue,
@@ -73,5 +74,32 @@ describe("a mask written back", () => {
     );
     expect(state.cookies).toEqual([{ ...cookie, value: "live-session-value-0123456789" }]);
     expect(dropped).toBe(1);
+  });
+});
+
+describe("browser_cookie_list", () => {
+  it("says when each cookie expires, or that it is a session cookie, from the context's cookies", () => {
+    const cookies = [
+      { name: "theme", value: "dark", domain: "example.com", path: "/", httpOnly: false, expires: -1 },
+      { name: "remember", value: "1", domain: ".example.com", path: "/", httpOnly: false, expires: 1798761600.5 },
+    ];
+    const text = [
+      "### Result",
+      "theme=dark (domain: example.com, path: /)",
+      "remember=1 (domain: .example.com, path: /)",
+      "gone=1 (domain: example.com, path: /)",
+      "### Ran Playwright code",
+      "await page.context().cookies();",
+    ].join("\n");
+    expect(listCookieLifetimes(text, cookies)).toBe(
+      [
+        "### Result",
+        "theme=dark (domain: example.com, path: /, session)",
+        "remember=1 (domain: .example.com, path: /, expires: 2027-01-01T00:00:00Z)",
+        "gone=1 (domain: example.com, path: /)",
+        "### Ran Playwright code",
+        "await page.context().cookies();",
+      ].join("\n"),
+    );
   });
 });

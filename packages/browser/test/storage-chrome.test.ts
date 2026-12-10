@@ -65,6 +65,7 @@ async function site() {
       `sess=${short}; Path=/; HttpOnly`,
       `csrftoken=${csrf}; Path=/`,
       "theme=dark; Path=/",
+      "banner=closed; Path=/; Max-Age=86400",
     ]);
     res.setHeader("content-type", "text/html");
     res.end(`<!doctype html><title>Storage</title><p id="c"></p><p id="t"></p><script>
@@ -122,7 +123,12 @@ describe.skipIf(reason)("the storage capability with a real Chrome", () => {
     const list = await call(client, "browser_cookie_list");
     results.push(list);
     // Names, domains and plain values stay; session values are masked, the short HttpOnly one too.
-    expect(list.text).toContain("sid=[masked] (domain: 127.0.0.1, path: /)");
+    expect(list.text).toContain("sid=[masked] (domain: 127.0.0.1, path: /, session)");
+    // Each line says when the cookie expires, or that it is a session cookie (gone with Chrome).
+    expect(list.text).toMatch(
+      /banner=closed \(domain: 127\.0\.0\.1, path: \/, expires: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\)/,
+    );
+    expect(list.text).toContain("theme=dark (domain: 127.0.0.1, path: /, session)");
     expect(list.text).toContain("sess=[masked]");
     expect(list.text).toContain("csrftoken=[masked]");
     expect(list.text).toContain("theme=dark");
