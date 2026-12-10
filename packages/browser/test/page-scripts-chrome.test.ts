@@ -79,8 +79,15 @@ async function selectTab(client: Client, what: string): Promise<void> {
  * same-origin frame with a global of its own; a post-back form; a sign-in page. `posted`
  * collects form bodies.
  */
-async function site(): Promise<{ url: string; posted: string[]; close(): Promise<void> }> {
+async function site(): Promise<{ url: string; posted: string[]; reports: string[]; close(): Promise<void> }> {
   const posted: string[] = [];
+  // What a restored page says about its fields: the length of each value, never a value.
+  const reports: string[] = [];
+  const form = (extra = "") =>
+    `<form method="post" action="/session">
+      <label>Email <input name="email" type="email" autocomplete="username"></label>
+      <label>Password <input id="pw" name="password" type="password" autocomplete="current-password"></label>
+      ${extra}<button>Sign in</button></form>`;
   const pages: Record<string, [string, string]> = {
     "/": [
       "text/html",
@@ -131,6 +138,70 @@ async function site(): Promise<{ url: string; posted: string[]; close(): Promise
       `addEventListener("pageshow", (e) => { if (e.persisted) document.title = "restored"; });`,
     ],
     "/inner-button": ["text/html", `<title>Inner</title><button id="inner">Inner</button>`],
+    // Sign-in pages of other shapes. Each reports, when it comes back from the back/forward
+    // cache, how long the value of each of its text fields is.
+    "/report.js": [
+      "text/javascript",
+      `addEventListener("pageshow", (e) => {
+        if (!e.persisted) return;
+        const lens = [];
+        const walk = (root) => { for (const el of root.querySelectorAll("*")) {
+          if (el.tagName === "INPUT" && el.type !== "checkbox" && el.type !== "radio") lens.push(el.value.length);
+          if (el.shadowRoot) walk(el.shadowRoot);
+        } };
+        walk(document);
+        fetch("/report?page=" + location.pathname + "&lens=" + lens.join("."));
+        document.title = "restored";
+      });`,
+    ],
+    // The fields in the open shadow root of a web component.
+    "/login-shadow": [
+      "text/html",
+      `<title>Sign in</title><script src="/report.js"></script><script src="/shadow.js" defer></script><sign-in></sign-in>`,
+    ],
+    "/shadow.js": [
+      "text/javascript",
+      `customElements.define("sign-in", class extends HTMLElement { connectedCallback() {
+        this.attachShadow({ mode: "open" }).innerHTML = \`<form method="post" action="/session">
+          <label>Email <input name="email" type="email" autocomplete="username"></label>
+          <label>Password <input name="password" type="password" autocomplete="current-password"></label>
+          <button>Sign in</button></form>\`;
+      } });`,
+    ],
+    // A show-password button that turns the field into a text field.
+    "/login-toggle": [
+      "text/html",
+      `<title>Sign in</title><script src="/report.js"></script><script src="/toggle.js" defer></script>${form(
+        `<button id="show" type="button">Show</button>`,
+      )}`,
+    ],
+    "/toggle.js": [
+      "text/javascript",
+      `document.getElementById("show").onclick = () => { document.getElementById("pw").type = "text"; };`,
+    ],
+    // Fields in no form.
+    "/login-loose": [
+      "text/html",
+      `<title>Sign in</title><script src="/report.js"></script>
+        <label>Email <input name="email" type="email" autocomplete="username"></label>
+        <label>Password <input name="password" type="password" autocomplete="current-password"></label>
+        <button>Sign in</button>`,
+    ],
+    // A page whose own pagehide listener, registered first, stops the event.
+    "/login-stop": [
+      "text/html",
+      `<title>Sign in</title><script src="/report.js"></script><script src="/stop.js"></script>${form()}`,
+    ],
+    "/stop.js": ["text/javascript", `addEventListener("pagehide", (e) => e.stopImmediatePropagation(), true);`],
+    // A form with a checkbox and radios next to the fields that are filled.
+    "/login-options": [
+      "text/html",
+      `<title>Sign in</title><script src="/report.js"></script>${form(
+        `<label><input type="checkbox" name="remember" value="on" checked> Remember</label>
+        <label><input type="radio" name="kind" value="a" checked> A</label>
+        <label><input type="radio" name="kind" value="b"> B</label>`,
+      )}`,
+    ],
     "/login": [
       "text/html",
       `<title>Sign in</title><form method="post" action="/session">
@@ -152,7 +223,13 @@ async function site(): Promise<{ url: string; posted: string[]; close(): Promise
       });
       return;
     }
-    const path = new URL(req.url ?? "/", "http://x").pathname;
+    const asked = new URL(req.url ?? "/", "http://x");
+    const path = asked.pathname;
+    if (path === "/report") {
+      reports.push(`${asked.searchParams.get("page")} ${asked.searchParams.get("lens")}`);
+      res.end("");
+      return;
+    }
     const port = (req.headers.host ?? "").split(":")[1];
     if (path === "/login-opener") {
       // A sign-in page with a link that opens a page of the site's other name, keeping the opener.
@@ -184,7 +261,7 @@ async function site(): Promise<{ url: string; posted: string[]; close(): Promise
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const { port } = server.address() as { port: number };
-  return { url: `http://127.0.0.1:${port}`, posted, close: () => new Promise((r) => server.close(() => r())) };
+  return { url: `http://127.0.0.1:${port}`, posted, reports, close: () => new Promise((r) => server.close(() => r())) };
 }
 
 describe.skipIf(reason !== undefined)(
@@ -395,6 +472,90 @@ describe.skipIf(reason !== undefined)(
       const [recording] = listRecordings("traced", sb.env);
       expect(recording?.discarded).toBe(0);
       expect(recording?.traces.length).toBeGreaterThan(0);
+    }, 60_000);
+
+    it("empties the filled fields of a page of any shape as it enters the back/forward cache, and holds it again when it comes back", async () => {
+      fakeSecretStore(sb);
+      const web = await site();
+      onTestFinished(() => web.close());
+      addIdentity("shapes", sb.env);
+      const shapes = ["/login-shadow", "/login-toggle", "/login-loose", "/login-stop"];
+      await vaultAdd(
+        "shapes",
+        "local",
+        { urls: shapes.map((p) => `${web.url}${p}`), username: USERNAME, password: PASSWORD },
+        { env: sb.env },
+      );
+      vaultSetSubmit("shapes", "confirm", { env: sb.env });
+      const client = await start("shapes");
+      // Every text field's value as char codes, open shadow roots included.
+      const READ_ALL = `() => { const out = []; const walk = (r) => { for (const el of r.querySelectorAll("*")) {
+        if (el.tagName === "INPUT") out.push([...el.value].map((c) => c.charCodeAt(0)).join("."));
+        if (el.shadowRoot) walk(el.shadowRoot); } }; walk(document); return out.join("|"); }`;
+      const LEAK = [...PASSWORD].map((c) => c.charCodeAt(0)).join(".");
+      for (const shape of shapes) {
+        await call(client, "browser_navigate", { url: `${web.url}${shape}` });
+        const filled = await call(client, "browser_login", { site: "local" });
+        expect(filled.error, `${shape}: ${filled.text}`).toBe(false);
+        if (shape === "/login-toggle") {
+          const shown = await call(client, "browser_click", { target: "#show" });
+          expect(shown.error, shown.text).toBe(false);
+        }
+        await call(client, "browser_navigate", { url: `${web.url}/blank` });
+        const back = await call(client, "browser_navigate_back");
+        expect(back.text, shape).toContain("restored");
+        expect(await waitFor(() => web.reports.some((r) => r.startsWith(`${shape} `)), 10_000), shape).toBe(true);
+        // The page's own pagehide listener stops ours there: the hold is what protects it.
+        if (shape !== "/login-stop")
+          expect(
+            web.reports.find((r) => r.startsWith(`${shape} `)),
+            shape,
+          ).toMatch(/ (0\.)*0$/);
+        for (const tool of ["browser_evaluate", "browser_evaluate_page"]) {
+          const read = await call(client, tool, { function: READ_ALL });
+          expect(read.error, `${shape} ${tool}`).toBe(true);
+          expect(read.text, `${shape} ${tool}`).toMatch(
+            /is refused on this page: it holds values browser_login filled/,
+          );
+          expect(read.text).not.toContain(LEAK);
+        }
+      }
+    }, 120_000);
+
+    it("leaves a checkbox and a radio as they were, so the form sends the same choices after going back", async () => {
+      fakeSecretStore(sb);
+      const web = await site();
+      onTestFinished(() => web.close());
+      addIdentity("options", sb.env);
+      await vaultAdd(
+        "options",
+        "local",
+        { urls: [`${web.url}/login-options`], username: USERNAME, password: PASSWORD },
+        { env: sb.env },
+      );
+      vaultSetSubmit("options", "confirm", { env: sb.env });
+      const client = await start("options");
+      await call(client, "browser_navigate", { url: `${web.url}/login-options` });
+      const send = async () => {
+        const filled = await call(client, "browser_login", { site: "local" });
+        expect(filled.error, filled.text).toBe(false);
+        const sent = await call(client, "browser_click", { target: "form button" });
+        expect(sent.error, sent.text).toBe(false);
+        expect(await waitFor(() => web.posted.length > 0, 10_000)).toBe(true);
+        return web.posted.splice(0).join("");
+      };
+      const first = await send();
+      // The sign-in failed: back to the form, filled again and sent again.
+      const back = await call(client, "browser_navigate_back");
+      expect(back.text).toContain("restored");
+      expect(await waitFor(() => web.reports.length > 0, 10_000)).toBe(true);
+      expect(web.reports[0]).toMatch(/ 0\.0$/);
+      const second = await send();
+      for (const body of [first, second]) {
+        expect(body).toContain("remember=on");
+        expect(body).toContain("kind=a");
+        expect(body).toContain(`email=${encodeURIComponent(USERNAME)}`);
+      }
     }, 60_000);
 
     it("reads a sandboxed frame's origin again once the sandbox is lifted and the frame reloads", async () => {

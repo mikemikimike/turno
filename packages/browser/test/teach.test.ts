@@ -715,7 +715,12 @@ describe("a taught sign-in at replay", () => {
     const ctx = {
       config: {},
       stock,
-      vault: { identity: { id: "teach", env: sb.env }, redactor: new Redactor(), guard: { mark: () => {} }, store },
+      vault: {
+        identity: { id: "teach", env: sb.env },
+        redactor: new Redactor(),
+        guard: { mark: () => {}, markFields: async () => {} },
+        store,
+      },
     };
     const result = await replayTool().handle(ctx as never, { flow: flow.name, snapshot: false });
     const text = result.content.map((c) => (c as { text?: string }).text ?? "").join("\n");

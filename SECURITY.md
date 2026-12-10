@@ -196,8 +196,9 @@ What it guards against:
   that browser with a frame of the same security origin as one of the filled page's frames
   (`self.origin`, so an about:blank popup counts with its opener's), which could reach the
   filled frame (`window.opener`, a named window); when an origin cannot be read, the call is
-  refused too, saying so. A filled document that goes into the back/forward cache empties its
-  filled fields as it is hidden, so going back to it restores no value for a script to read.
+  refused too, saying so. A filled document that goes into the back/forward cache empties the
+  fields that were filled as it is hidden (whatever their type by then, in an open shadow root or
+  in no form), and going back to it holds the page again.
   `browser_run_code_unsafe`,
   which runs code in the server process, is refused for any identity that has vault
   credentials. A password goes only into `<input type="password">`, a username and a code only

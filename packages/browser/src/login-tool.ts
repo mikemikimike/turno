@@ -337,6 +337,8 @@ export function loginTool(): TurnoTool {
       vault.redactor.add(credential.password, `${siteKey} password`);
       if (code) vault.redactor.add(code, `${siteKey} one-time code`, CODE_REDACT_MS);
       vault.guard.mark(page);
+      // The exact fields filled are emptied if their document goes into the back/forward cache.
+      await vault.guard.markFields(fields.values());
 
       const values: Record<Field, string | undefined> = {
         username: credential.username,

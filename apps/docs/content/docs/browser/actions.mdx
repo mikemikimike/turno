@@ -171,7 +171,7 @@ again after the call), and the tool is refused on a page `browser_login` filled,
 any tab with a frame of the same security origin as one of that page's frames while the fill
 stands (a script there, an about:blank popup included, could reach the filled frame through
 `window.opener`), like `browser_evaluate`. A filled page that goes into the back/forward cache
-empties its filled fields first, so going back to it restores no value. An [identity policy](/docs/browser/policy) that lists `evaluate` turns both
+empties the fields that were filled first, and going back to it holds the page again. An [identity policy](/docs/browser/policy) that lists `evaluate` turns both
 off. Any other value of the variable than `on` or `off` stops the server with an error.
 
 ## From the shell

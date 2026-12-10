@@ -1,4 +1,4 @@
-import type { Page } from "patchright-core";
+import type { Locator, Page } from "patchright-core";
 import type { ToolResult } from "./upstream.js";
 
 /**
@@ -189,87 +189,126 @@ export const SCRIPT_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The pages `browser_login` filled, until their main frame loads another document (a submitted
- * form, a new URL) or they close. A same-document navigation (an in-page anchor, the history API)
- * keeps the page held: the filled field is still there. A filled document that goes into the
- * back/forward cache empties its filled fields first, so coming back to it restores no value.
+ * The pages `browser_login` filled, while they show a filled document. A same-document navigation
+ * (an in-page anchor, the history API) keeps the page held: the filled field is still there.
+ * Another document (a submitted form, a new URL) releases it, and a filled document that comes
+ * back (from the back/forward cache) holds it again. A filled document that goes into that cache
+ * empties the fields that were filled as it is hidden, so it comes back with no value in them.
  * While a page is held, the host refuses `SCRIPT_TOOLS` on it, and on any page whose frames share
  * a security origin with one of its frames: reading a password field's value back through a
  * script is one line, and a script can encode it past any redaction.
  */
 export class VaultGuard {
   private readonly pages = new Set<Page>();
-  /** The check of each held page's last navigation, until it is done. */
+  /** Every page that was ever held, with the marks of its filled documents. */
+  private readonly watched = new Map<Page, { tag(): void }>();
+  /** The check of each watched page's last navigation, until it is done. */
   private readonly checks = new Map<Page, Promise<void>>();
 
+  /**
+   * Holds `page` from now on. In each of its frames, the password-like fields there now (open
+   * shadow roots included) count as filled, and the fields `markFields` names are added to them.
+   */
   mark(page: Page): void {
-    if (this.pages.has(page)) return;
     this.pages.add(page);
-    const main = page.mainFrame();
-    // In every frame: empty the filled fields when the document goes into the back/forward
-    // cache, before any script can run in it again.
+    let watch = this.watched.get(page);
+    if (!watch) {
+      watch = this.watch(page);
+      this.watched.set(page, watch);
+    }
+    watch.tag();
     for (const frame of page.frames()) {
       void Promise.resolve()
-        .then(() => frame.evaluate(clearFilledOnCache, undefined, undefined, true))
+        .then(() => frame.evaluate(armClearOnCache, undefined, undefined, true))
         .catch(() => undefined);
     }
-    // A mark in the isolated world of the filled document: it is there after a navigation only
-    // when the document stayed the same.
-    const token = `${Date.now()}-${Math.random()}`;
-    const tagged = Promise.resolve()
-      .then(() =>
-        main.evaluate(
-          (t: string) => {
-            (globalThis as Record<string, unknown>).__turnoVaultHeld = t;
-          },
-          token,
-          undefined,
-          true,
-        ),
-      )
-      .then(
-        () => true,
-        () => false,
-      );
-    // Known once the mark is set or failed: without one, any navigation releases at once.
-    let marked: boolean | undefined;
-    void tagged.then((ok) => {
-      marked = ok;
-    });
-    const release = () => {
-      this.pages.delete(page);
-      this.checks.delete(page);
-      page.off("framenavigated", onNavigated);
+    // Read now, while the page is idle: a busy page later answers slowly.
+    for (const frame of page.frames()) void filledOrigin(frame).catch(() => undefined);
+  }
+
+  /**
+   * The fields about to be filled on a held page: each is emptied when its document goes into
+   * the back/forward cache, whatever its type is by then (a show-password toggle makes it text)
+   * and wherever it is (a frame, an open shadow root, outside any form). A field that cannot be
+   * marked is not filled anyway: filling it fails on the same element.
+   */
+  async markFields(fields: Iterable<Pick<Locator, "evaluate">>): Promise<void> {
+    await Promise.all(
+      [...fields].map((field) =>
+        Promise.resolve()
+          .then(() => field.evaluate(armClearOnCache, undefined, { timeout: 2_000 }, true))
+          .catch(() => undefined),
+      ),
+    );
+  }
+
+  /**
+   * Watches the main frame of a page that was held: each document filled while it was held gets
+   * a mark in its isolated world, which survives a same-document navigation and the back/forward
+   * cache. After a navigation the page is held exactly when the document it shows carries one of
+   * those marks, or when the mark cannot be read (it may be a filled document that is slow).
+   */
+  private watch(page: Page): { tag(): void } {
+    const main = page.mainFrame();
+    const tokens = new Set<string>();
+    let tagging: Promise<unknown> = Promise.resolve();
+    const tag = () => {
+      const token = `${Date.now()}-${Math.random()}`;
+      tagging = Promise.all([
+        tagging,
+        Promise.resolve()
+          .then(() =>
+            main.evaluate(
+              (t: string) => {
+                (globalThis as Record<string, unknown>).__turnoVaultHeld = t;
+              },
+              token,
+              undefined,
+              true,
+            ),
+          )
+          .then(
+            () => tokens.add(token),
+            () => undefined,
+          ),
+      ]);
     };
-    const sameDocument = async () => {
-      if (!(await tagged) || page.isClosed()) return false;
+    const shown = async (): Promise<boolean> => {
+      await tagging;
+      if (!tokens.size) return false;
+      if (page.isClosed()) return false;
       const seen = await withinMs(
         main.evaluate(() => (globalThis as Record<string, unknown>).__turnoVaultHeld, undefined, undefined, true),
         ORIGIN_READ_MS,
-      ).catch(() => undefined);
-      return seen === token;
+      ).catch(() => null);
+      if (seen === null) return true;
+      return typeof seen === "string" && tokens.has(seen);
     };
     const onNavigated = (frame: OriginFrame) => {
-      // Any frame of the filled page that navigated may hold another origin now.
+      // Any frame of the page that navigated may hold another origin now.
       filledOrigins.delete(frame);
       if (frame !== main) return;
-      if (marked === false) return release();
-      const check = sameDocument().then((same) => {
-        if (!same) release();
+      const check = shown().then((held) => {
+        if (held) this.pages.add(page);
+        else this.pages.delete(page);
       });
       this.checks.set(page, check);
     };
     page.on("framenavigated", onNavigated);
-    page.once("close", release);
-    // Read now, while the page is idle: a busy page later answers slowly.
-    for (const frame of page.frames()) void filledOrigin(frame).catch(() => undefined);
+    page.once("close", () => {
+      page.off("framenavigated", onNavigated);
+      this.pages.delete(page);
+      this.watched.delete(page);
+      this.checks.delete(page);
+    });
+    return { tag };
   }
 
   holds(page: Page | undefined): boolean {
     return !!page && this.pages.has(page);
   }
 
-  /** Waits until the checks of the held pages' last navigations are done, so `holds` is current. */
+  /** Waits until the checks of the watched pages' last navigations are done, so `holds` is current. */
   async settled(): Promise<void> {
     await Promise.all(this.checks.values());
   }
@@ -300,23 +339,50 @@ export class VaultGuard {
 }
 
 /**
- * Runs in a frame of a filled page (isolated world): when its document goes into the
- * back/forward cache, empties every password field and every field of a form that has one, so the
- * document restored later holds no value it was filled with.
+ * Runs in the isolated world of a filled document (on an element: that field; on none: the
+ * frame). Keeps the filled fields: the given one, and the password-like fields there now (a
+ * password, or an `autocomplete` of a password or a one-time code), open shadow roots included.
+ * Once per document, a capture listener for `pagehide` empties them when the document goes into
+ * the back/forward cache, whatever their type is by then, along with the password-like fields
+ * found at that moment. Only those: a checkbox, a radio or a hidden field keeps its value.
  */
-function clearFilledOnCache(): void {
-  const key = "__turnoClearOnCache";
-  const store = globalThis as Record<string, unknown>;
-  if (store[key]) return;
-  store[key] = true;
-  addEventListener("pagehide", (e) => {
-    if (!(e as PageTransitionEvent).persisted) return;
-    for (const field of document.querySelectorAll("input")) {
-      const input = field as HTMLInputElement;
-      const filled = input.type === "password" || !!input.form?.querySelector("input[type=password]");
-      if (filled && input.type !== "hidden" && input.type !== "submit" && input.type !== "button") input.value = "";
-    }
-  });
+function armClearOnCache(field?: Element): void {
+  type Store = { filled: Set<Element> };
+  const global = globalThis as Record<string, unknown>;
+  const passwordLike = (el: Element): boolean => {
+    if (el.tagName !== "INPUT") return false;
+    const input = el as HTMLInputElement;
+    return input.type === "password" || /\b(current-password|new-password|one-time-code)\b/.test(input.autocomplete);
+  };
+  const found = (): Element[] => {
+    const out: Element[] = [];
+    const walk = (root: Document | ShadowRoot) => {
+      for (const el of root.querySelectorAll("*")) {
+        if (passwordLike(el)) out.push(el);
+        if (el.shadowRoot) walk(el.shadowRoot);
+      }
+    };
+    walk(document);
+    return out;
+  };
+  let store = global.__turnoVaultFilled as Store | undefined;
+  if (!store) {
+    const made: Store = { filled: new Set() };
+    store = made;
+    global.__turnoVaultFilled = made;
+    addEventListener(
+      "pagehide",
+      (e) => {
+        if (!(e as PageTransitionEvent).persisted) return;
+        for (const el of new Set([...made.filled, ...found()])) {
+          if ("value" in el) (el as HTMLInputElement).value = "";
+        }
+      },
+      { capture: true },
+    );
+  }
+  for (const el of found()) store.filled.add(el);
+  if (field) store.filled.add(field);
 }
 
 /** How long reading a frame's origin may take; past it the origin counts as unreadable. */
