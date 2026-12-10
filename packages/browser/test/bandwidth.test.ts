@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { EventEmitter } from "node:events";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BandwidthMeter, bandwidthPath, bandwidthReport } from "../src/bandwidth.js";
 import { type Sandbox, sandbox } from "./helpers/sandbox.js";
@@ -39,6 +41,40 @@ describe("the bandwidth log", () => {
     const lastHour = bandwidthReport("school", sb.env, now - 3_600_000, now);
     expect(lastHour).toMatchObject({ from: "2026-12-10T12:30:00.000Z", requests: 1, received: 5_000 });
     expect(lastHour.hosts).toEqual([{ host: "www.example.com", requests: 1, sent: 100, received: 5_000 }]);
+  });
+
+  it("counts a page's downloads by their file and its WebSockets by their frame payloads", async () => {
+    const now = Date.parse("2026-12-10T12:00:10Z");
+    const meter = new BandwidthMeter("school", sb.env, () => now);
+    const context = new EventEmitter() as EventEmitter & { pages: () => EventEmitter[] };
+    const first = new EventEmitter();
+    context.pages = () => [first];
+    meter.attach(context as never);
+    const later = new EventEmitter();
+    context.emit("page", later);
+
+    const file = join(sb.home, "report.pdf");
+    writeFileSync(file, Buffer.alloc(123_456));
+    first.emit("download", { url: () => "https://files.example.com/report.pdf", path: async () => file });
+    // A cancelled download counts nothing.
+    first.emit("download", {
+      url: () => "https://files.example.com/big.zip",
+      path: async () => Promise.reject(new Error("canceled")),
+    });
+    const ws = new EventEmitter() as EventEmitter & { url: () => string };
+    ws.url = () => "wss://live.example.com/socket";
+    later.emit("websocket", ws);
+    ws.emit("framesent", { payload: "hello" });
+    ws.emit("framereceived", { payload: Buffer.alloc(4_000) });
+    ws.emit("framereceived", { payload: "ñ" });
+    await new Promise((r) => setImmediate(r));
+    meter.close();
+
+    const report = bandwidthReport("school", sb.env, 0, now);
+    expect(report.hosts).toEqual([
+      { host: "files.example.com", requests: 1, sent: 0, received: 123_456 },
+      { host: "live.example.com", requests: 1, sent: 5, received: 4_002 },
+    ]);
   });
 
   it("reports nothing for an identity that never moved a byte", () => {

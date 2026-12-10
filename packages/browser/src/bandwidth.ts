@@ -1,16 +1,24 @@
 import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { BrowserContext, Request } from "patchright-core";
+import type { BrowserContext, Download, Page, Request, WebSocket } from "patchright-core";
 import { identityStateDir } from "./ids.js";
 
 /**
  * Bytes each identity moved per host, for a proxy billed by the gigabyte or a slow line. The
- * server counts what Chrome reports for each finished request of the browser context: the
- * request's headers and body sent, and the response's bytes received as they came over the
- * connection (headers plus the compressed body). A response from Chrome's cache or from the
- * identity's resource cache moved nothing and is not counted; neither is a request that failed
- * or was blocked. TLS and proxy overhead, and Chrome's own traffic outside the pages
- * (component updates), are not seen here, so a counting proxy reads a few percent more.
+ * server (and the `turno-browser login` window) counts, for its browser context:
+ *
+ * - each finished request: its headers and body sent, and the response's bytes received as they
+ *   came over the connection (Playwright's response headers size plus body size, which is
+ *   Chrome's encoded data length: the compressed body). A response from Chrome's cache or from
+ *   the identity's resource cache moved nothing and is not counted;
+ * - each download, by the size of the file once it completes;
+ * - each WebSocket, by the payload of the frames it sent and received.
+ *
+ * Not counted: a request cut before it finished (a video or a stream left by a navigation, a
+ * download cancelled half way), whose bytes Playwright does not report; frame headers of a
+ * WebSocket; TLS and proxy overhead; and Chrome's own traffic outside the pages (component
+ * updates). A counting proxy therefore reads more, by little on ordinary pages and by much more
+ * where large transfers are cut off.
  *
  * The counts go to `bandwidth.jsonl` in the identity's state folder, one line per host and
  * minute in which it moved bytes (`turno-browser bandwidth <id>` sums them over a window).
@@ -50,6 +58,16 @@ const MINUTE = 60_000;
 /** Counts reach the log this long after the request that made them, at most. */
 const FLUSH_MS = 2_000;
 
+/** The host of an http(s) URL; undefined for any other scheme. */
+function hostOf(url: string): string | undefined {
+  try {
+    const u = new URL(url);
+    return u.protocol === "http:" || u.protocol === "https:" ? u.hostname : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function bandwidthPath(id: string, env: NodeJS.ProcessEnv = process.env): string {
   return join(identityStateDir(id, env), "bandwidth.jsonl");
 }
@@ -66,33 +84,62 @@ export class BandwidthMeter {
     private readonly now: () => number = Date.now,
   ) {}
 
-  /** Counts every request of `context` that finishes; `local` says which ones moved nothing (a cache's). */
+  /**
+   * Counts every request of `context` that finishes, and the downloads and WebSockets of its
+   * pages; `local` says which requests moved nothing (a cache's).
+   */
   attach(context: BrowserContext, local: (request: Request) => boolean = () => false): this {
     context.on("requestfinished", (request: Request) => {
       if (this.closed || local(request)) return;
       void this.count(request).catch(() => {});
     });
+    const watch = (page: Page) => {
+      page.on("download", (download: Download) => void this.countDownload(download).catch(() => {}));
+      page.on("websocket", (ws: WebSocket) => this.countSocket(ws));
+    };
+    for (const page of context.pages()) watch(page);
+    context.on("page", watch);
     return this;
   }
 
+  /** A download's bytes, once its file is complete; a failed or cancelled one counts nothing. */
+  private async countDownload(download: Download): Promise<void> {
+    const host = hostOf(download.url());
+    if (!host) return;
+    const path = await download.path();
+    this.add(host, 0, statSync(path).size);
+  }
+
+  /** A WebSocket's frame payloads, sent and received, as one request of its host per minute. */
+  private countSocket(ws: WebSocket): void {
+    const url = ws.url().replace(/^ws/, "http");
+    const host = hostOf(url);
+    if (!host) return;
+    const size = (payload: string | Buffer) =>
+      typeof payload === "string" ? Buffer.byteLength(payload) : payload.length;
+    let first = true;
+    const frame = (sent: number, received: number) => {
+      this.add(host, sent, received, first ? 1 : 0);
+      first = false;
+    };
+    ws.on("framesent", ({ payload }) => frame(size(payload), 0));
+    ws.on("framereceived", ({ payload }) => frame(0, size(payload)));
+  }
+
   private async count(request: Request): Promise<void> {
-    let host: string;
-    try {
-      const url = new URL(request.url());
-      if (url.protocol !== "http:" && url.protocol !== "https:") return;
-      host = url.hostname;
-    } catch {
-      return;
-    }
-    const sizes = (await request.sizes()) as Awaited<ReturnType<Request["sizes"]>> & { transferSize?: number };
-    const received = sizes.transferSize ?? sizes.responseHeadersSize + sizes.responseBodySize;
+    const host = hostOf(request.url());
+    if (!host) return;
+    const sizes = await request.sizes();
+    // Playwright computes the body size as Chrome's encodedDataLength less the headers, so the
+    // sum is what came over the connection.
+    const received = sizes.responseHeadersSize + sizes.responseBodySize;
     // Chrome reports no transfer for a response its cache served.
     if (received <= 0) return;
     this.add(host, sizes.requestHeadersSize + sizes.requestBodySize, received);
   }
 
-  /** Adds one request's bytes to its host's current minute. */
-  add(host: string, sent: number, received: number): void {
+  /** Adds bytes of `requests` requests (one by default) to its host's current minute. */
+  add(host: string, sent: number, received: number, requests = 1): void {
     if (this.closed) return;
     const minute = Math.floor(this.now() / MINUTE) * MINUTE;
     const key = `${minute}\u0000${host}`;
@@ -103,7 +150,7 @@ export class BandwidthMeter {
       sent: 0,
       received: 0,
     };
-    line.requests++;
+    line.requests += requests;
     line.sent += Math.max(0, sent);
     line.received += Math.max(0, received);
     this.pending.set(key, line);

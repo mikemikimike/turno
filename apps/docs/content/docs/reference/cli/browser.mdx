@@ -63,6 +63,10 @@ Usage:
                                         challenges each identity met per site
                                         (captcha, verify it's you, block) and
                                         their trend
+  turno browser bandwidth <id> [--since <window>] [--json]
+                                        bytes an identity's browser moved per
+                                        host over a window, for a proxy billed
+                                        by the gigabyte
   turno browser vault add|list|remove|submit <id> ...
                                         credentials browser_login fills without
                                         showing them to the agent
@@ -144,6 +148,7 @@ Examples:
   $ turno browser add work --browser brave
   $ turno browser install-browser --dry-run
   $ turno browser reputation school --json
+  $ turno browser bandwidth school --since 7d
   $ turno browser vault add school mail --url https://mail.example.com
   $ turno browser record school --flows --traces
   $ turno browser teach school --name submit-timesheet --url https://portal.example.edu/timesheet
@@ -491,6 +496,29 @@ Usage:
 
 Examples:
   $ turno browser reputation school --json
+```
+
+### turno browser bandwidth
+
+```text
+Usage:
+  turno browser bandwidth <id> [--since <window>] [--json]
+    bytes an identity's browser moved per host over a window, for a proxy billed
+    by the gigabyte
+
+Bytes the identity's browser moved per host over a window (--since, 24h by default; minutes,
+hours or days: 30m, 24h, 7d): requests, sent and received, the busiest host first. Received
+counts the bytes of each response as they came over the connection (headers plus the compressed
+body), which is what a proxy billed by the gigabyte charges for; a response from Chrome's cache
+or the identity's resource cache is not counted. A download counts its file, a WebSocket the
+payload of its frames. Not seen: a request cut before it finished (a stream left by a
+navigation, a download cancelled half way), TLS and proxy overhead, and Chrome's own traffic
+outside the pages, so a counting proxy reads more: a little on ordinary pages, much more where
+large transfers are cut off. The server and the login window write the counts as they go, a
+couple of seconds behind, to bandwidth.jsonl in the identity's state folder.
+
+Examples:
+  $ turno browser bandwidth school --since 7d
 ```
 
 ### turno browser vault

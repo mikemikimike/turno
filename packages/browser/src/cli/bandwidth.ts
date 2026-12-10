@@ -24,10 +24,12 @@ export const BANDWIDTH_DETAILS = `Bytes the identity's browser moved per host ov
 hours or days: 30m, 24h, 7d): requests, sent and received, the busiest host first. Received
 counts the bytes of each response as they came over the connection (headers plus the compressed
 body), which is what a proxy billed by the gigabyte charges for; a response from Chrome's cache
-or the identity's resource cache is not counted. TLS and proxy overhead, and Chrome's own
-traffic outside the pages, are not seen, so a counting proxy reads a few percent more. The server
-writes the counts as it goes, a couple of seconds behind, to bandwidth.jsonl in the identity's
-state folder.`;
+or the identity's resource cache is not counted. A download counts its file, a WebSocket the
+payload of its frames. Not seen: a request cut before it finished (a stream left by a
+navigation, a download cancelled half way), TLS and proxy overhead, and Chrome's own traffic
+outside the pages, so a counting proxy reads more: a little on ordinary pages, much more where
+large transfers are cut off. The server and the login window write the counts as they go, a
+couple of seconds behind, to bandwidth.jsonl in the identity's state folder.`;
 
 /** `bandwidth <id> [--since <window>] [--json]`. */
 export function bandwidth(c: Ctx, args: string[], io: Io, checkId: (id: string | undefined) => string): number {

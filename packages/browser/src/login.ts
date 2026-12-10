@@ -18,6 +18,7 @@ import {
   tidyRestoredTabs,
   writeSessionCookieNote,
 } from "./session-cookies.js";
+import { BandwidthMeter } from "./bandwidth.js";
 import { replaceStartupTab } from "./startup-tab.js";
 import {
   type HealthCheck,
@@ -177,6 +178,8 @@ export async function loginIdentity(id: string, options: LoginOptions = {}): Pro
     // Before the tabs are watched: closing the first one must not read as the person leaving.
     await tidyRestoredTabs(ctx);
     await replaceStartupTab(ctx);
+    // A sign-in moves bytes through the identity's proxy too.
+    const meter = new BandwidthMeter(id, env).attach(ctx);
     const sites = new Set<string>();
     // Hosts with cookies that end with this Chrome, read after each page load: once the person
     // closes the window there is no Chrome left to ask. Host names only (`session-cookies.ts`).
@@ -266,6 +269,7 @@ export async function loginIdentity(id: string, options: LoginOptions = {}): Pro
         );
       return result;
     } finally {
+      meter.close();
       process.off("SIGINT", stop);
       process.off("SIGTERM", stop);
     }
