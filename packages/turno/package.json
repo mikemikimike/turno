@@ -1,6 +1,6 @@
 {
   "name": "turno-cli",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "Switch accounts in your coding agents and keep the conversation, the MCP sign-ins and the browser session.",
   "keywords": [
     "claude-code",

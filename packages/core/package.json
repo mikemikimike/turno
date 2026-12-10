@@ -1,6 +1,6 @@
 {
   "name": "turno-core",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Shared building blocks of turno-cli and turno-browser: XDG paths, the OS secret store (macOS Keychain, Linux Secret Service, Windows DPAPI), process helpers and the command line toolkit.",
   "license": "Apache-2.0",
   "author": "William Frank Monroy Mamani (https://github.com/william-monroy)",
