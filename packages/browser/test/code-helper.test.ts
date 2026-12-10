@@ -51,9 +51,15 @@ describe.skipIf(process.platform === "win32")("one-time code helper", () => {
 
   it("returns nothing when no code came, and fails loudly otherwise, never with the output in the error", async () => {
     expect(await codeFromHelper(helper("none", "exit 0"), request, sb.env)).toBeUndefined();
-    await expect(
-      codeFromHelper(helper("broken", "echo 'mailbox locked' >&2\nexit 3"), request, sb.env),
-    ).rejects.toThrow("the one-time code helper failed: mailbox locked");
+    // What it wrote to stderr stays out of the error: a helper may echo the code it read there.
+    const broken = await codeFromHelper(
+      helper("broken", "echo 'code 482913 expired' >&2\nexit 3"),
+      request,
+      sb.env,
+    ).catch((e: Error) => e);
+    expect(String(broken)).toMatch(/the one-time code helper failed with exit code 3/);
+    expect(String(broken)).not.toContain("482913");
+    expect(String(broken)).not.toContain("expired");
     const leaky = helper("leaky", "echo 'my password is hunter2'");
     const error = await codeFromHelper(leaky, request, sb.env).catch((e: Error) => e);
     expect(String(error)).toMatch(/printed something that is not a code/);

@@ -36,8 +36,8 @@ export TURNO_BROWSER_CODE_HELPER=command:/usr/local/bin/my-code-helper
 
 The helper waits for the code itself, up to 2 minutes, and prints it on the first line of stdout
 (3 to 32 letters, digits or dashes). Nothing on stdout means no code came, and the call fails
-with `nothing to fill`. Any exit status but 0 is a failure, with the first line of its stderr in
-the error. Past 2 minutes turno ends it with everything it started. The code is then filled like
+with `nothing to fill`. Any exit status but 0 is a failure, reported with the exit code only:
+none of the helper's output, stderr included, reaches the error, because it may hold the code. Past 2 minutes turno ends it with everything it started. The code is then filled like
 a TOTP code: hidden from every result, and submitted unless the identity submits sign-ins by hand.
 An identity whose [policy](/docs/browser/policy) turns `totp` off fills no one-time code, from
 either source. `turno-browser doctor` shows the helper, and fails when the variable names

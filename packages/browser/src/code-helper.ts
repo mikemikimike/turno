@@ -19,8 +19,9 @@ import { VaultError } from "./vault.js";
  * that asks) and `TURNO_BROWSER_SINCE` (an ISO time: a code sent before it is an old one; the
  * time this server last filled a sign-in of the site, or the call's own start). The helper
  * waits for the code itself, up to `CODE_HELPER_TIMEOUT_MS`, and prints it on stdout (one line).
- * Nothing on stdout means no code came; any exit status but 0 is a failure, and the first line of
- * stderr goes in the error. The code joins the redactor like a TOTP code, so no result shows it.
+ * Nothing on stdout means no code came; any exit status but 0 is a failure, reported with its exit
+ * code only: none of the helper's output reaches the error, since it may hold the code. The code
+ * joins the redactor like a TOTP code, so no result shows it.
  */
 
 /** The variable that names the helper. */
@@ -91,10 +92,11 @@ export async function codeFromHelper(
   );
   if (r.timedOut)
     throw new VaultError(`the one-time code helper gave no code within ${timeoutMs / 1000} s, so turno ended it`);
-  if (r.code !== 0) {
-    const why = r.stderr.split("\n").find((l) => l.trim()) ?? `exit ${r.code}`;
-    throw new VaultError(`the one-time code helper failed: ${why.trim().slice(0, 300)}`);
-  }
+  // Its output never reaches the error, stderr included: a helper may echo the code it read.
+  if (r.code !== 0)
+    throw new VaultError(
+      `the one-time code helper failed with exit code ${r.code}; its output is not shown, because it may hold the code. Run the helper by hand to see why.`,
+    );
   const code = r.stdout.split(/\r?\n/)[0]!.trim();
   if (!code) return undefined;
   // Never in the error: a value that is not a code may still be a secret.
