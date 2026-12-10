@@ -375,6 +375,8 @@ export interface ResourceStats {
   blocked: number;
   hits: number;
   stored: number;
+  /** The requests the cache answered: they moved nothing over the network. */
+  served: WeakSet<Request>;
 }
 
 /**
@@ -393,7 +395,7 @@ export async function installResources(
     policy.cacheBytes !== undefined && cacheDir ? new ResourceCache(cacheDir, policy.cacheBytes) : undefined;
   if (!blocking && !cache) return undefined;
   const blocked = block ? blocker(block) : undefined;
-  const stats: ResourceStats = { blocked: 0, hits: 0, stored: 0 };
+  const stats: ResourceStats = { blocked: 0, hits: 0, stored: 0, served: new WeakSet() };
   // Blocking alone keeps Chrome's HTTP cache when the browser can block without a route.
   if (!cache && block && blocked && (await blockInChrome(context, block, blocked, stats))) return stats;
   const candidates = new WeakSet<Request>();
@@ -420,6 +422,7 @@ export async function installResources(
         const hit = await cache.get(request.url(), headers.origin);
         if (hit) {
           stats.hits++;
+          stats.served.add(request);
           const replay = Object.fromEntries(Object.entries(hit.meta.headers).filter(([k]) => !DROPPED_HEADERS.has(k)));
           return route.fulfill({ status: hit.meta.status, headers: replay, body: hit.body });
         }

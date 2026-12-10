@@ -83,6 +83,8 @@ Checks
               settings, lock, sign-in), with fixes
   reputation  challenges each identity met per site (captcha, verify it's you,
               block) and their trend
+  bandwidth   bytes an identity's browser moved per host over a window, for a
+              proxy billed by the gigabyte
   bench       check how each browser engine loads reference test pages and your
               URLs (asks first)
 
@@ -1014,6 +1016,27 @@ Usage:
 
 Examples:
   $ turno-browser reputation school --json
+```
+
+## turno-browser bandwidth
+
+```text
+Usage:
+  turno-browser bandwidth <id> [--since <window>] [--json]
+    bytes an identity's browser moved per host over a window, for a proxy billed
+    by the gigabyte
+
+Bytes the identity's browser moved per host over a window (--since, 24h by default; minutes,
+hours or days: 30m, 24h, 7d): requests, sent and received, the busiest host first. Received
+counts the bytes of each response as they came over the connection (headers plus the compressed
+body), which is what a proxy billed by the gigabyte charges for; a response from Chrome's cache
+or the identity's resource cache is not counted. TLS and proxy overhead, and Chrome's own
+traffic outside the pages, are not seen, so a counting proxy reads a few percent more. The server
+writes the counts as it goes, a couple of seconds behind, to bandwidth.jsonl in the identity's
+state folder.
+
+Examples:
+  $ turno-browser bandwidth school --since 7d
 ```
 
 ## turno-browser bench

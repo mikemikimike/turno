@@ -104,6 +104,7 @@ import {
   watchChallenges,
 } from "./reputation.js";
 import { installResources } from "./resources.js";
+import { BandwidthMeter } from "./bandwidth.js";
 import {
   type PageField,
   SENSITIVE_MARK,
@@ -805,6 +806,7 @@ class SessionBackend extends EventEmitter implements ServerBackend {
       let attachTabs: AttachTabs | undefined;
       let sharing: TabSharing | undefined;
       let recording: Recording | undefined;
+      let meter: BandwidthMeter | undefined;
       let unbindLive: (() => void) | undefined;
       const gone = () => {
         unbindLive?.();
@@ -848,6 +850,7 @@ class SessionBackend extends EventEmitter implements ServerBackend {
         ...(idle ? { idleTimer: idle } : {}),
         dispose: async () => {
           gone();
+          meter?.close();
           await recording?.close().catch(() => {});
           await launched.close();
         },
@@ -874,12 +877,17 @@ class SessionBackend extends EventEmitter implements ServerBackend {
         if (!launched.userBrowser) await backendContext(backend)?.ensureBrowserContext();
         // After upstream's own routes, so this one runs first and hands every request it does not
         // block or serve on to them.
-        if (identity && profile)
-          await installResources(
+        if (identity && profile) {
+          const resources = await installResources(
             launched.context,
             tuning.resources,
             join(identityStateDir(identity.id, identity.env), "resource-cache"),
           );
+          meter = new BandwidthMeter(identity.id, identity.env).attach(
+            launched.context,
+            (request) => resources?.served.has(request) ?? false,
+          );
+        }
         // Last of the routes set at launch (upstream's and the resource route above), so it runs
         // before those: Playwright runs the route registered last first. A route the agent adds
         // later (browser_route) would run before it, which is why the policy turns the network

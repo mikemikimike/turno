@@ -116,6 +116,9 @@ credentials. turno reads them when the browser starts and hides the user name, t
 their `Basic` encoding from every tool result; a missing item stops the start, so no request goes
 out without the proxy. `turno-browser doctor` checks that the item exists without reading it.
 
+For a proxy billed by the gigabyte, `turno-browser bandwidth <id>` shows the bytes the identity
+moved per site over a window ([Bandwidth](/docs/browser/identities#bandwidth)).
+
 All of the identity's traffic goes through the proxy, `turno-browser login` included, so a site
 sees one network for both. WebRTC is limited to the proxy too, so a page cannot learn your own
 address that way. Sites see the proxy's address, and its operator sees where you go.

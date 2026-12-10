@@ -27,6 +27,7 @@ const IDENTITY_FIRST = new Set([
   "resume",
   "do",
   "reputation",
+  "bandwidth",
   "status",
 ]);
 

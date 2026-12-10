@@ -275,6 +275,18 @@ A page counts when its title, or the visible text of a short page (1,500 charact
 turno-browser reputation school
 ```
 
+## Bandwidth
+
+The server counts the bytes the identity's browser moves per host, and writes them a couple of seconds behind to `bandwidth.jsonl` in its state folder, one line per host and minute. `turno-browser bandwidth <id>` sums a window, to see what a proxy billed by the gigabyte will charge, or which site of a flow is the heavy one.
+
+```sh
+# requests, received and sent per host, the busiest first; 24h by default
+turno-browser bandwidth school --since 7d
+turno-browser bandwidth school --since 30m --json
+```
+
+Received is each response as it came over the connection: its headers plus the compressed body. A response from Chrome's cache or from the identity's [resource cache](/docs/browser/network#blocking-and-the-resource-cache) moved nothing and is not counted, and neither is a request that was blocked or failed. TLS and proxy overhead, and Chrome's own traffic outside the pages (component updates), are not seen, so a counting proxy reads a few percent more.
+
 ## Doctor
 
 ```sh

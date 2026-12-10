@@ -120,7 +120,7 @@ async function start(
       cliOptions: {},
       tuning: { sharing: "tabs", ...(maxTabs !== undefined ? { maxTabs } : {}) },
       ...(tabLocks ? { tabLocks } : {}),
-      ...(identity ? { identity: { id: identity, env: process.env } } : {}),
+      ...(identity ? { identity: { id: identity, env: sb.env } } : {}),
     }),
     serverSide,
   );
@@ -206,8 +206,8 @@ describe.skipIf(reason !== undefined)(reason ? `tab sharing (skipped: ${reason})
   }, 60_000);
 
   it("takes the lock wait and the idle release from the identity's identity.json", async () => {
-    addIdentity("locks", process.env);
-    writeIdentitySettings("locks", { sharing: "tabs", tabLocks: { wait: "300ms", release: "2m" } }, process.env);
+    addIdentity("locks", sb.env);
+    writeIdentitySettings("locks", { sharing: "tabs", tabLocks: { wait: "300ms", release: "2m" } }, sb.env);
     const client = await start(null, undefined, "locks");
     await ok(client, A, "browser_navigate", { url: `${web.url}/a` });
     await ok(client, B, "browser_navigate", { url: `${web.url}/b` });
