@@ -32,7 +32,8 @@ with `Authorization`. Requests still go out through Chrome.
 
 Blocking alone keeps Chrome's own HTTP cache: Chrome blocks through its DevTools interception,
 which pauses only the requests a rule may block (only the blocked types, when there are no
-trackers or patterns), and requests in a cross-site iframe or a worker are blocked too. The disk
+trackers or patterns), and requests in a cross-site iframe or a dedicated or shared worker are
+blocked too, by the same rules, as is a request Chrome reports without a frame. The disk
 cache, and any other route in the context (`--allowed-origins`, a policy's navigation guard,
 `browser_route`), intercepts every request, and Chrome's cache is off while one is set: the disk
 cache stands in for it. Camoufox blocks through a route too.

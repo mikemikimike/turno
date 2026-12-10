@@ -118,6 +118,19 @@ const STATIC: Record<string, { body: string; type: string; headers: Record<strin
     headers: { "cache-control": "max-age=3600" },
   },
   "/promo/ad.js": { body: "window.ad = 1;", type: "text/javascript", headers: { "cache-control": "max-age=3600" } },
+  // Workers that fetch, load a font and ask for a blocked URL, as a page's own requests do.
+  "/static/worker.js": {
+    body: `fetch("/static/w-ok.json"); fetch("/promo/w.json"); new FontFace("w", "url(/static/w.woff2)").load().catch(() => {});`,
+    type: "text/javascript",
+    headers: {},
+  },
+  "/static/shared.js": {
+    body: `fetch("/static/s-ok.json"); fetch("/promo/s.json"); new FontFace("s", "url(/static/s.woff2)").load().catch(() => {});`,
+    type: "text/javascript",
+    headers: {},
+  },
+  "/static/w-ok.json": { body: "{}", type: "application/json", headers: {} },
+  "/static/s-ok.json": { body: "{}", type: "application/json", headers: {} },
 };
 
 /**
@@ -134,6 +147,7 @@ async function site(): Promise<{
   const count = new Map<string, number>();
   const pages: Record<string, string> = {
     "/plain": "<title>plain</title><p>plain page</p>",
+    "/workers": `<title>workers</title><script>new Worker("/static/worker.js"); new SharedWorker("/static/shared.js");</script>`,
     "/a": "<title>page A</title><h1>Page A</h1>",
     "/b": "<title>page B</title><h1>Page B</h1>",
     // A page that opens a window 3.5 s after it loads, when the tool call that loaded it is
@@ -573,6 +587,22 @@ describe.skipIf(reason !== undefined)(
       expect(n("/res")).toBe(3);
       expect(n("/static/logo.svg")).toBe(0);
       expect(n("/promo/ad.js")).toBe(0);
+    }, 90_000);
+
+    it("blocks a dedicated and a shared worker's requests too, by type and by pattern", async () => {
+      const web = await site();
+      onTestFinished(() => web.close());
+      const n = (path: string) => web.count.get(path) ?? 0;
+      writeIdentitySettings("res-w", { block: { types: ["font"], patterns: ["*/promo/*"] } }, sb.env);
+      const client = await start("res-w");
+      await call(client, "browser_navigate", { url: `${web.url}/workers` });
+      // Both workers ran: what they may fetch arrived.
+      for (let i = 0; i < 40 && (n("/static/w-ok.json") === 0 || n("/static/s-ok.json") === 0); i++) await sleep(100);
+      expect(n("/static/w-ok.json")).toBe(1);
+      expect(n("/static/s-ok.json")).toBe(1);
+      await sleep(300);
+      for (const path of ["/promo/w.json", "/promo/s.json", "/static/w.woff2", "/static/s.woff2"])
+        expect(n(path), path).toBe(0);
     }, 90_000);
 
     it("keeps background tabs at full speed by default", async () => {

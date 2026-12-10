@@ -2,7 +2,8 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ResourceCache, blocker, freshness, storable } from "../src/resources.js";
+import type { BrowserContext } from "patchright-core";
+import { ResourceCache, blocker, freshness, installResources, storable } from "../src/resources.js";
 import { expectMode } from "./helpers/sandbox.js";
 
 describe("blocker", () => {
@@ -120,5 +121,52 @@ describe("ResourceCache", () => {
     expect(await cache.get("https://a.example/2", undefined)).toBeUndefined();
     expect(await cache.get("https://a.example/1", undefined)).toBeDefined();
     expect(await cache.put(meta("https://a.example/big", 1e9), Buffer.alloc(101))).toBe(false);
+  });
+});
+
+describe("blocking in Chrome without a route", () => {
+  /** A Chromium context whose browser-wide DevTools session records what it is told to do. */
+  function chromium() {
+    const sent: [string, Record<string, unknown> | undefined][] = [];
+    let paused: ((event: unknown) => void) | undefined;
+    const session = {
+      send: async (method: string, params?: Record<string, unknown>) => {
+        sent.push([method, params]);
+        return method === "Target.getTargets" ? { targetInfos: [{ targetId: "page-1", type: "page" }] } : {};
+      },
+      on: (event: string, listener: (event: unknown) => void) => {
+        if (event === "Fetch.requestPaused") paused = listener;
+      },
+    };
+    const context = {
+      browser: () => ({ browserType: () => ({ name: () => "chromium" }), newBrowserCDPSession: async () => session }),
+    } as unknown as BrowserContext;
+    const pause = async (requestId: string, url: string, resourceType: string, frameId?: string) => {
+      paused?.({ requestId, request: { url }, resourceType, ...(frameId ? { frameId } : {}) });
+      await new Promise((r) => setTimeout(r, 0));
+      return sent.find(([m, p]) => m.startsWith("Fetch.") && m !== "Fetch.enable" && p?.requestId === requestId)?.[0];
+    };
+    return { context, pause };
+  }
+
+  it("judges a request without a frame by the same rules, and never blocks a page's own navigation", async () => {
+    const { context, pause } = chromium();
+    const stats = await installResources(
+      context,
+      { block: { trackers: false, types: ["image"], patterns: ["*/promo/*"] } },
+      undefined,
+    );
+    expect(stats).toBeDefined();
+    // A frame's request, and one with no frame (a worker's, as Chrome may report it): blocked alike.
+    expect(await pause("1", "https://shop.example/logo.png", "Image", "frame-2")).toBe("Fetch.failRequest");
+    expect(await pause("2", "https://shop.example/logo.png", "Image")).toBe("Fetch.failRequest");
+    expect(await pause("3", "https://shop.example/promo/w.json", "Fetch")).toBe("Fetch.failRequest");
+    expect(await pause("4", "https://shop.example/app.json", "Fetch")).toBe("Fetch.continueRequest");
+    // A page's navigation: its main frame, or a document with no frame to tell it by.
+    expect(await pause("5", "https://shop.example/promo/landing", "Document", "page-1")).toBe("Fetch.continueRequest");
+    expect(await pause("6", "https://shop.example/promo/landing", "Document")).toBe("Fetch.continueRequest");
+    // An iframe's document is a subresource: blocked by its pattern.
+    expect(await pause("7", "https://shop.example/promo/frame", "Document", "frame-2")).toBe("Fetch.failRequest");
+    expect(stats?.blocked).toBe(4);
   });
 });

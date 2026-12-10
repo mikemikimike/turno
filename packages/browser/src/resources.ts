@@ -351,11 +351,15 @@ async function blockInChrome(
       let reason: string | undefined;
       try {
         const url = new URL(event.request.url);
-        // A request of the browser's own (no frame: updates, Safe Browsing) is never the page's.
-        if ((url.protocol === "http:" || url.protocol === "https:") && event.frameId) {
+        // Every request is judged by the same rules, whether or not it names a frame. A worker's
+        // (dedicated, shared or service) names the frame of the page that started it in current
+        // Chrome; one without a frame is not let through on that account.
+        if (url.protocol === "http:" || url.protocol === "https:") {
           const type = event.resourceType.toLowerCase();
           reason = blocked(url, type, false);
-          if (reason && type === "document" && (await topLevel(event.frameId))) reason = undefined;
+          // A page's own navigation is never blocked: its main frame has its target's id, and a
+          // document with no frame cannot be told apart from one.
+          if (reason && type === "document" && (!event.frameId || (await topLevel(event.frameId)))) reason = undefined;
         }
       } catch {
         reason = undefined;
