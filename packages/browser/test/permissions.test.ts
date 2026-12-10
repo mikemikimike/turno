@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
-import { parsePermissions, permissionProblems } from "../src/permissions.js";
+import { parsePermissions, permissionProblems, permissionsEngineClash } from "../src/permissions.js";
 import { readIdentitySettings, writeIdentitySettings } from "../src/settings.js";
 import { chromeUnavailable, stopSandboxProcesses } from "./helpers/chrome.js";
 import { type Sandbox, sandbox } from "./helpers/sandbox.js";
@@ -30,12 +30,20 @@ afterEach(async () => {
 });
 
 describe("permissions in identity.json", () => {
-  it("takes grant, deny or ask for the names turno sets, and writes format 15", () => {
-    expect(permissionProblems({ notifications: "deny", clipboard: "grant", camera: "ask" })).toEqual([]);
+  it("takes deny or ask for every site and a grant for named sites, and writes format 15", () => {
+    expect(
+      permissionProblems({ notifications: "deny", clipboard: { grant: ["https://docs.example"] }, camera: "ask" }),
+    ).toEqual([]);
     expect(permissionProblems({ usb: "deny" })[0]).toMatch(/permissions\.usb is not a permission turno sets/);
     expect(permissionProblems({ geolocation: "allow" })).toEqual([
-      'permissions.geolocation must be "grant", "deny" or "ask"',
+      'permissions.geolocation must be "deny", "ask" or { "grant": ["https://maps.example"] }',
     ]);
+    // A grant for every site would let any page the agent opens read the clipboard.
+    expect(permissionProblems({ clipboard: "grant" })[0]).toMatch(/"grant" must name its sites/);
+    expect(permissionProblems({ geolocation: { grant: ["maps.example"] } })[0]).toMatch(
+      /"maps.example" is not a site like https:\/\/maps.example/,
+    );
+    expect(permissionProblems({ geolocation: { grant: [] } })[0]).toMatch(/must be "deny", "ask" or/);
     expect(permissionProblems(["notifications"])[0]).toMatch(/permissions must be an object/);
     writeIdentitySettings("app", { permissions: { notifications: "deny" } }, sb.env);
     expect(readIdentitySettings("app", sb.env)).toMatchObject({ version: 15, permissions: { notifications: "deny" } });
@@ -48,16 +56,36 @@ describe("permissions in identity.json", () => {
   });
 
   it("merges name=state pairs into the current ones; default gives a name back to the profile", () => {
-    expect(parsePermissions("notifications=deny, geolocation=grant", undefined)).toEqual({
+    expect(parsePermissions("notifications=deny, geolocation=grant@https://maps.example", undefined)).toEqual({
       notifications: "deny",
-      geolocation: "grant",
+      geolocation: { grant: ["https://maps.example"] },
     });
-    expect(parsePermissions("geolocation=default", { notifications: "deny", geolocation: "grant" })).toEqual({
-      notifications: "deny",
-    });
+    // Another grant adds its site.
+    expect(
+      parsePermissions("geolocation=grant@https://b.example:8443/", {
+        geolocation: { grant: ["https://maps.example"] },
+      }),
+    ).toEqual({ geolocation: { grant: ["https://maps.example", "https://b.example:8443"] } });
+    expect(
+      parsePermissions("geolocation=default", {
+        notifications: "deny",
+        geolocation: { grant: ["https://maps.example"] },
+      }),
+    ).toEqual({ notifications: "deny" });
+    expect(() => parsePermissions("clipboard=grant", undefined)).toThrow(/must name its site/);
+    expect(() => parsePermissions("clipboard=grant@maps", undefined)).toThrow(/not a site like/);
     expect(parsePermissions("notifications=default", { notifications: "deny" })).toBeNull();
     expect(parsePermissions("default", { notifications: "deny" })).toBeNull();
     expect(() => parsePermissions("notifications", undefined)).toThrow(/takes name=state pairs/);
+  });
+
+  it("refuses to start an engine that would leave them unset", () => {
+    const set = { notifications: "deny" as const };
+    expect(permissionsEngineClash("chrome", set)).toBeUndefined();
+    expect(permissionsEngineClash("lightpanda", undefined)).toBeUndefined();
+    expect(permissionsEngineClash("lightpanda", set)).toMatch(/does not go with the lightpanda engine/);
+    expect(permissionsEngineClash("attach", set)).toMatch(/does not go with attach mode/);
+    expect(permissionsEngineClash("upstream", set)).toMatch(/a browser turno does not launch itself/);
   });
 });
 
@@ -106,13 +134,25 @@ async function states(url: string): Promise<string> {
 describe.skipIf(reason !== undefined)(
   reason ? `permissions on a real Chrome (skipped: ${reason})` : "permissions on a real Chrome",
   () => {
-    it("gives every site what identity.json says, and ask takes a grant back", async () => {
+    it("gives the sites what identity.json says, a grant only to the sites it names, and ask takes it back", async () => {
       const web = await site();
       onTestFinished(() => web.close());
-      writeIdentitySettings("app", { permissions: { geolocation: "deny", notifications: "grant" } }, sb.env);
+      const origin = new URL(web.url).origin;
+      writeIdentitySettings(
+        "app",
+        { permissions: { geolocation: "deny", notifications: { grant: [origin] } } },
+        sb.env,
+      );
       expect(await states(web.url)).toContain('"denied granted"');
-      writeIdentitySettings("app", { permissions: { geolocation: "grant", notifications: "deny" } }, sb.env);
+      writeIdentitySettings(
+        "app",
+        { permissions: { geolocation: { grant: [origin] }, notifications: "deny" } },
+        sb.env,
+      );
       expect(await states(web.url)).toContain('"granted denied"');
+      // The same page on another host name is another site: the grant does not reach it.
+      writeIdentitySettings("app", { permissions: { geolocation: { grant: ["http://localhost:1"] } } }, sb.env);
+      expect(await states(web.url)).toMatch(/"prompt /);
       writeIdentitySettings("app", { permissions: { geolocation: "ask" } }, sb.env);
       expect(await states(web.url)).toMatch(/"prompt /);
     }, 180_000);

@@ -157,7 +157,7 @@ export const SETTINGS_FLAGS: FlagSpec = {
   // The side panel in the agent's window (format 14): true or false.
   "side-panel": { type: "string" },
   "keep-session-cookies": { type: "string" },
-  // What the identity's sites may use without asking (format 15): name=grant|deny|ask, ...
+  // What the identity's sites may use without asking (format 15): name=grant@site|deny|ask, ...
   permissions: { type: "string" },
   // The low-resource preset (format 13): normal or low.
   resources: { type: "string" },
@@ -918,7 +918,7 @@ const SET_FLAGS: FlagSpec = {
 export const SET_SYNOPSIS =
   "[--timezone <zone>] [--locale <tag>] [--languages <tag,...>] [--region <CC>] [--health-url <url>] [--health-text <text>] [--health-selector <css>] [--health off] [--no-health] " +
   "[--tabs-max <n>] [--tabs-popups close|keep] [--tabs-park <duration>] [--tabs-close <duration>] [--no-tabs] [--background-throttling true|false] [--settle <duration>] [--resources normal|low|auto] " +
-  "[--block-trackers true|false] [--block-types image,media,font] [--block-patterns <host|glob>,...] [--no-block] [--cache] [--cache-max-size <size>] [--no-cache] [--humanize auto|off|light|full|adaptive] [--cursor auto|on|off] [--notify true|false] [--last-click true|false] [--side-panel true|false] [--keep-session-cookies true|false] [--permissions <name>=grant|deny|ask|default,...] [--sharing session|tabs] [--tab-lock-wait <duration>] [--tab-lock-release <duration>] " +
+  "[--block-trackers true|false] [--block-types image,media,font] [--block-patterns <host|glob>,...] [--no-block] [--cache] [--cache-max-size <size>] [--no-cache] [--humanize auto|off|light|full|adaptive] [--cursor auto|on|off] [--notify true|false] [--last-click true|false] [--side-panel true|false] [--keep-session-cookies true|false] [--permissions <name>=grant@<site>|deny|ask|default,...] [--sharing session|tabs] [--tab-lock-wait <duration>] [--tab-lock-release <duration>] " +
   "[--engine chrome|lightpanda] [--attach auto|<dir>|<url>] [--record-flows true|false] [--record-traces true|false] [--record-screenshots true|false] [--record-max-size <size>] [--no-record] " +
   "[--act] [--act-sampling true|false] [--act-provider chat-completions] [--act-endpoint <url>] [--act-model <name>] [--act-key keychain:<item>] [--act-max-steps <n>] [--act-max-tokens <n>] [--act-timeout <duration>] [--no-act] " +
   "[--captcha-provider task-api] [--captcha-endpoint <url>] [--captcha-key keychain:<item>] [--captcha-timeout <duration>] [--no-captcha] [--live true|false|auto] [--live-wait <duration>] [--no-live] " +
@@ -999,14 +999,16 @@ Sign-in:
                                   use such a session; "keychain": "system" in identity.json ties
                                   it to the system's store. false (default): Chrome drops them on exit, as
                                   a fresh Chrome does. ${b} show says when a sign-in uses them
+
 What the identity's sites may use without asking:
   --permissions <name>=<state>,...
                                   notifications, geolocation, clipboard, camera, microphone or
-                                  midi, each grant, deny or ask, for every site: deny answers a
-                                  site's request at once, where a Chrome window would wait for a
-                                  person to answer its prompt; ask brings that prompt back.
-                                  default leaves a name to the profile again, and default
-                                  alone all of them. Not with --attach or another engine
+                                  midi, each deny or ask for every site, or grant@<site> for one
+                                  site (repeat it for more, as geolocation=grant@https://a.example):
+                                  deny answers a site's request at once, where a Chrome window
+                                  would wait for a person to answer its prompt; ask brings that
+                                  prompt back. default leaves a name to the profile again, and
+                                  default alone all of them. Not with --attach or another engine
 
 Which engine runs this identity (all off by default):
   --engine lightpanda             read mode: Lightpanda instead of Chrome, for reading pages;

@@ -90,7 +90,8 @@ import { parseDuration, parseSize } from "./units.js";
  *   close. It is Chrome's own session restore (`--restore-last-session`), which also reopens the
  *   tabs of the last session (`session-cookies.ts`). Off by default, as in a fresh Chrome.
  * - `permissions` (format 15): what the identity's sites may use without asking, like
- *   `{ "notifications": "deny", "geolocation": "grant" }`: `grant`, `deny` or `ask` per name
+ *   `{ "notifications": "deny", "geolocation": { "grant": ["https://maps.example"] } }`: `deny` or
+ *   `ask` for every site, or a grant for the sites named, per name
  *   (`permissions.ts`). A name left out stays as the profile has it.
  *
  * A key that is not in the file takes the default the code resolves at launch (`defaults.ts`),
