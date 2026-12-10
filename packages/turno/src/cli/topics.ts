@@ -119,6 +119,13 @@ const ENVIRONMENT: readonly { title: string; rows: readonly (readonly [string, s
         "TURNO_BROWSER_ACT_CHILD",
         "set by turno-browser for the Claude Code CLI or Codex it runs: a turno-browser under it never runs one again",
       ],
+      ["TURNO_BROWSER_IDENTITY", "set by turno-browser for the one-time code helper it runs: the identity that asks"],
+      ["TURNO_BROWSER_SITE", "for the one-time code helper: the vault site the code is for"],
+      ["TURNO_BROWSER_ORIGIN", "for the one-time code helper: the origin of the page that asks for the code"],
+      [
+        "TURNO_BROWSER_SINCE",
+        "for the one-time code helper: an ISO time; a code sent before it is an old one",
+      ],
     ],
   },
   {
