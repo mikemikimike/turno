@@ -25,6 +25,7 @@ import {
   effectiveEntries,
   fromDefault,
 } from "../defaults.js";
+import { describePermissions, parsePermissions } from "../permissions.js";
 import { effectiveSettings, exitProblems, proxyInUse } from "../effective.js";
 import { sessionCookieSummary } from "../session-cookies-summary.js";
 import { findCamoufox } from "../engine-camoufox.js";
@@ -156,6 +157,8 @@ export const SETTINGS_FLAGS: FlagSpec = {
   // The side panel in the agent's window (format 14): true or false.
   "side-panel": { type: "string" },
   "keep-session-cookies": { type: "string" },
+  // What the identity's sites may use without asking (format 15): name=grant|deny|ask, ...
+  permissions: { type: "string" },
   // The low-resource preset (format 13): normal or low.
   resources: { type: "string" },
   // What the identity may do (format 13): allowed hosts, disabled features, auto submit.
@@ -187,6 +190,7 @@ const KEY_FLAGS: readonly (readonly [string, string])[] = [
   ["lastClick", "--last-click"],
   ["sidePanel", "--side-panel"],
   ["keepSessionCookies", "--keep-session-cookies"],
+  ["permissions", "--permissions"],
   ["resources", "--resources"],
   ["browser", "--browser"],
   ["tabLocks.wait", "--tab-lock-wait"],
@@ -500,6 +504,16 @@ function tuningPatch(
   const keepCookies = value("keep-session-cookies");
   if (keepCookies !== undefined)
     patch.keepSessionCookies = keepCookies === null ? null : booleanValue("--keep-session-cookies", keepCookies);
+  const permissions = value("permissions");
+  if (permissions !== undefined)
+    patch.permissions = (() => {
+      if (permissions === null) return null;
+      try {
+        return parsePermissions(permissions, current?.permissions);
+      } catch (error) {
+        return fail((error as Error).message);
+      }
+    })();
   // And this one: `--resources must be ...`.
   const resources = value("resources");
   if (resources !== undefined) patch.resources = resources as IdentitySettings["resources"] | null;
@@ -813,6 +827,8 @@ export function show(c: Ctx, id: string, args: string[], io: Io): number {
     if (settings.lastClick === false)
       rows.push(["last click", "the agent may buy, send, publish and delete itself (--last-click false)"]);
     if (settings.sidePanel === false) rows.push(["side panel", "off (--side-panel false); the live view still opens"]);
+    const permissionsText = describePermissions(settings.permissions);
+    if (permissionsText) rows.push(["permissions", `${permissionsText}; every other one as the profile has it`]);
     if (settings.browser !== undefined) rows.push(["browser", m.browserLabel(settings.browser)]);
     if (settings.tabLocks)
       rows.push([
@@ -902,7 +918,7 @@ const SET_FLAGS: FlagSpec = {
 export const SET_SYNOPSIS =
   "[--timezone <zone>] [--locale <tag>] [--languages <tag,...>] [--region <CC>] [--health-url <url>] [--health-text <text>] [--health-selector <css>] [--health off] [--no-health] " +
   "[--tabs-max <n>] [--tabs-popups close|keep] [--tabs-park <duration>] [--tabs-close <duration>] [--no-tabs] [--background-throttling true|false] [--settle <duration>] [--resources normal|low|auto] " +
-  "[--block-trackers true|false] [--block-types image,media,font] [--block-patterns <host|glob>,...] [--no-block] [--cache] [--cache-max-size <size>] [--no-cache] [--humanize auto|off|light|full|adaptive] [--cursor auto|on|off] [--notify true|false] [--last-click true|false] [--side-panel true|false] [--keep-session-cookies true|false] [--sharing session|tabs] [--tab-lock-wait <duration>] [--tab-lock-release <duration>] " +
+  "[--block-trackers true|false] [--block-types image,media,font] [--block-patterns <host|glob>,...] [--no-block] [--cache] [--cache-max-size <size>] [--no-cache] [--humanize auto|off|light|full|adaptive] [--cursor auto|on|off] [--notify true|false] [--last-click true|false] [--side-panel true|false] [--keep-session-cookies true|false] [--permissions <name>=grant|deny|ask|default,...] [--sharing session|tabs] [--tab-lock-wait <duration>] [--tab-lock-release <duration>] " +
   "[--engine chrome|lightpanda] [--attach auto|<dir>|<url>] [--record-flows true|false] [--record-traces true|false] [--record-screenshots true|false] [--record-max-size <size>] [--no-record] " +
   "[--act] [--act-sampling true|false] [--act-provider chat-completions] [--act-endpoint <url>] [--act-model <name>] [--act-key keychain:<item>] [--act-max-steps <n>] [--act-max-tokens <n>] [--act-timeout <duration>] [--no-act] " +
   "[--captcha-provider task-api] [--captcha-endpoint <url>] [--captcha-key keychain:<item>] [--captcha-timeout <duration>] [--no-captcha] [--live true|false|auto] [--live-wait <duration>] [--no-live] " +
@@ -983,6 +999,14 @@ Sign-in:
                                   use such a session; "keychain": "system" in identity.json ties
                                   it to the system's store. false (default): Chrome drops them on exit, as
                                   a fresh Chrome does. ${b} show says when a sign-in uses them
+What the identity's sites may use without asking:
+  --permissions <name>=<state>,...
+                                  notifications, geolocation, clipboard, camera, microphone or
+                                  midi, each grant, deny or ask, for every site: deny answers a
+                                  site's request at once, where a Chrome window would wait for a
+                                  person to answer its prompt; ask brings that prompt back.
+                                  default leaves a name to the profile again, and default
+                                  alone all of them. Not with --attach or another engine
 
 Which engine runs this identity (all off by default):
   --engine lightpanda             read mode: Lightpanda instead of Chrome, for reading pages;

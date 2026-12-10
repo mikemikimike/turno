@@ -123,6 +123,20 @@ The locale also picks the language of what a person sees in the browser: the [li
 turno-browser set school --locale es-MX
 ```
 
+## Site permissions
+
+A site can ask the browser for notifications, the location, the clipboard, the camera, the microphone or MIDI. In a Chrome with a window that request shows Chrome's prompt, and the page waits until a person answers it: a web app that calls `Notification.requestPermission()` before it goes on waits forever for an agent. Headless, Chrome answers some requests by itself (notifications are denied) and leaves others at "prompt".
+
+`permissions` in `identity.json` (format 15) settles them for every site the identity opens, each `grant`, `deny` or `ask`:
+
+```sh
+turno-browser set app --permissions notifications=deny,geolocation=grant
+turno-browser set app --permissions geolocation=default   # back to what the profile has
+turno-browser set app --permissions default               # all of them
+```
+
+`deny` answers a request at once with no prompt, `grant` lets every site use it, and `ask` brings Chrome's prompt back, taking back an earlier grant or denial the profile kept. A name left out stays as the profile has it. turno sets them through Chrome's DevTools protocol each time it opens the identity's Chrome, the `login` window included, so the setting wins over what the profile remembers. `turno-browser show` lists them. They do not go with attach mode (your Chrome keeps the permissions you gave it) or with the Lightpanda and Camoufox engines.
+
 ## Policy
 
 An identity can also carry a [policy](/docs/browser/policy): the hosts its tabs may show, features that do not exist for it (captcha solving, natural language actions, scripts) and whether `browser_login` may submit. Only the command line writes it (`turno-browser set <id> --policy-file <file>`, or `init --policy-file`), and no turno tool can change it.

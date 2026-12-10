@@ -13,6 +13,7 @@ import { type ResolvedProxy, networkEngineClash } from "./network.js";
 import { policyEngineClash } from "./policy.js";
 import { type ResolvedBrowser, resolveBrowser } from "./browsers.js";
 import { acquireRuntimeLock } from "./runtime-lock.js";
+import { applyPermissions } from "./permissions.js";
 import { replaceStartupTab } from "./startup-tab.js";
 import { identitySignInHosts } from "./session-cookies-summary.js";
 import { noteSessionCookies, sessionCookieArgs, tidyRestoredTabs, watchSessionCookies } from "./session-cookies.js";
@@ -366,6 +367,13 @@ const chromeEngine: Engine = {
         );
       // Without the bar Chrome puts on its first tab for the launch switches (`startup-tab.ts`).
       await replaceStartupTab(context);
+      try {
+        // Before any page of the agent's asks: a prompt in a window waits for a person.
+        await applyPermissions(context, settings?.permissions);
+      } catch (err) {
+        await browser.close().catch(() => {});
+        throw err;
+      }
       try {
         await browser.bind(title, { workspaceDir: clientInfo.cwd });
       } catch (err) {

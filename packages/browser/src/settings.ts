@@ -9,6 +9,7 @@ import { type BrowserChoice, browserProblem } from "./browsers.js";
 import { HUMANIZE_LEVELS, type HumanizeSettings } from "./humanize.js";
 import { type ProxySettings, type UserAgentMode, networkEngineClash, networkProblems } from "./network.js";
 import { type IdentityPolicy, policyProblems } from "./policy.js";
+import { type Permissions, permissionProblems } from "./permissions.js";
 import { parseDuration, parseSize } from "./units.js";
 
 /**
@@ -88,6 +89,9 @@ import { parseDuration, parseSize } from "./units.js";
  *   when Chrome closes, so a site that signs in with one still knows the identity after an idle
  *   close. It is Chrome's own session restore (`--restore-last-session`), which also reopens the
  *   tabs of the last session (`session-cookies.ts`). Off by default, as in a fresh Chrome.
+ * - `permissions` (format 15): what the identity's sites may use without asking, like
+ *   `{ "notifications": "deny", "geolocation": "grant" }`: `grant`, `deny` or `ask` per name
+ *   (`permissions.ts`). A name left out stays as the profile has it.
  *
  * A key that is not in the file takes the default the code resolves at launch (`defaults.ts`),
  * from the context: headless or windowed, the live view, memory pressure, the engine, the policy.
@@ -166,7 +170,7 @@ const FORMAT_13_KEYS = ["resources", "policy", "browser"] as const;
 const FORMAT_14_KEYS = ["notify", "lastClick", "sidePanel"] as const;
 
 /** The keys format 15 added. */
-const FORMAT_15_KEYS = ["keepSessionCookies"] as const;
+const FORMAT_15_KEYS = ["keepSessionCookies", "permissions"] as const;
 
 /**
  * The values of `resources`: the defaults, the low-resource preset (`tuning.ts`), or `"auto"`
@@ -311,6 +315,8 @@ export interface IdentitySettings {
   sidePanel?: boolean;
   /** Keep session cookies when Chrome closes (Chrome's own session restore); default off. */
   keepSessionCookies?: boolean;
+  /** What the identity's sites may use without asking (`permissions.ts`); unset, the profile decides. */
+  permissions?: Permissions;
   /** ISO dates. */
   created: string;
   updated: string;
@@ -452,6 +458,7 @@ function browserProblems(v: Record<string, unknown>, out: string[]): void {
     out.push('cursor must be "auto" (the default, when the browser can be seen), "on" or "off"');
   for (const key of [...FORMAT_14_KEYS, ...FORMAT_15_KEYS])
     if (v[key] !== undefined && typeof v[key] !== "boolean") out.push(`${key} must be true or false`);
+  out.push(...permissionProblems(v.permissions));
   if (v.resources !== undefined && !(RESOURCE_MODES as readonly unknown[]).includes(v.resources))
     out.push(
       'resources must be "auto" (the default: the low-resource preset while memory is short), "normal" or "low"',
@@ -539,6 +546,10 @@ function engineProblems(v: Record<string, unknown>, out: string[]): void {
     out.push("keepSessionCookies does not go with attach: your own Chrome keeps its cookies as you set it");
   else if (v.keepSessionCookies === true && (v.engine === "lightpanda" || v.engine === "camoufox"))
     out.push(`keepSessionCookies does not go with engine "${v.engine}": it is Chrome's session restore`);
+  if (v.permissions !== undefined && v.attach !== undefined)
+    out.push("permissions does not go with attach: your own Chrome keeps the permissions you gave it");
+  else if (v.permissions !== undefined && (v.engine === "lightpanda" || v.engine === "camoufox"))
+    out.push(`permissions does not go with engine "${v.engine}": turno sets them through Chrome`);
   if (v.attach !== undefined) {
     const target = typeof v.attach === "string" ? parseAttachTarget(v.attach) : { error: "attach must be a string" };
     if ("error" in target) out.push(target.error);
