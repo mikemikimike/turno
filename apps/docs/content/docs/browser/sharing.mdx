@@ -35,10 +35,10 @@ mcpd marks each call with the session it comes from, and turno-browser gives eve
 
 | What | How |
 |---|---|
-| A session's first call | it works in a free tab, or a new one; never in a tab another session holds |
+| A session's first call | it works in a free tab no other session worked in (the browser's first tab), or a new one; never in a tab another session holds or left behind |
 | Its tabs | it holds every tab it works on, opens or selects, and the popups those tabs open |
 | Another session's tab | a call on it (`browser_tabs` select or close) waits up to 10 seconds, then fails with a message that names the session holding it and says to open a tab of its own |
-| Letting go | when mcpd says the session ended, when the tab closes, or after 5 minutes without a call from that session; a call in flight always keeps its tabs |
+| Letting go | when mcpd says the session ended, when the tab closes, or after 5 minutes without a call from that session; a call in flight always keeps its tabs. A tab let go of stays open (or closes when the session ends, with `"ended": "close"`) |
 | `browser_close` | closes only the calling session's tabs; the browser stays open for the others |
 | Tab list | `browser_tabs` lists every tab and marks the ones other sessions hold (`(in use by session 3f2a9c1b)`) |
 | Tab governor | the cap (`max`) counts each session's tabs apart, and no session's current tab is parked or closed |
@@ -56,7 +56,23 @@ turno-browser set school --tab-lock-wait 30s --tab-lock-release 10m
 { "sharing": "tabs", "tabLocks": { "wait": "30s", "release": "10m" } }
 ```
 
+When mcpd says a session ended, its tabs stay open by default: you can look at what the agent
+left, and the tab governor parks and closes them later. No new session starts in them, so the
+next agent does not inherit a form half filled in; it can still pick one on purpose with
+`browser_tabs` select. To close a session's tabs as soon as it ends (identity.json format 15):
+
+```sh
+turno-browser set school --tab-lock-ended close
+```
+
+```json
+{ "sharing": "tabs", "tabLocks": { "ended": "close" } }
+```
+
+A session that only went quiet (no call for the release time) keeps its tabs open either way,
+since it may come back to them.
+
 They only matter with `"sharing": "tabs"`. Read mode works with tab sharing, so they apply there
 too; attach mode does not go with tab sharing, so they never apply to it.
 
-Two sessions' calls run at the same time on their own tabs. Every session shares the identity's profile: the same cookies, storage and signed-in accounts. Tab sharing keeps agents from acting in each other's tabs; it does not separate accounts (use one identity per account for that). Tabs a session leaves behind stay open until the tab governor parks and closes them.
+Two sessions' calls run at the same time on their own tabs. Every session shares the identity's profile: the same cookies, storage and signed-in accounts. Tab sharing keeps agents from acting in each other's tabs; it does not separate accounts (use one identity per account for that). Tabs a session leaves behind stay open until the tab governor parks and closes them, unless `tabLocks.ended` is `"close"`.

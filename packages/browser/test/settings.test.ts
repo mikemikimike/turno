@@ -367,6 +367,16 @@ describe("tabLocks (format 9)", () => {
     expect(readIdentitySettings("locks", sb.env)?.tabLocks).toEqual({ wait: "30s", release: "0" });
     expect(writeIdentitySettings("locks", { tabLocks: null }, sb.env).version).toBe(5);
   });
+
+  it("takes what happens to an ended session's tabs, and writes format 15 only with it", () => {
+    expect(() => writeIdentitySettings("locks", { tabLocks: { ended: "park" } as never }, sb.env)).toThrow(
+      /tabLocks\.ended must be "keep" \(the default.*or "close"/,
+    );
+    const on = writeIdentitySettings("locks", { sharing: "tabs", tabLocks: { ended: "close" } }, sb.env);
+    expect(on.version).toBe(15);
+    expect(readIdentitySettings("locks", sb.env)?.tabLocks).toEqual({ ended: "close" });
+    expect(writeIdentitySettings("locks", { tabLocks: { wait: "30s" } }, sb.env).version).toBe(9);
+  });
 });
 
 describe("addIdentity and removeIdentity", () => {

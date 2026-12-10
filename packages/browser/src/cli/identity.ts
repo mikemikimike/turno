@@ -114,6 +114,7 @@ export const SETTINGS_FLAGS: FlagSpec = {
   sharing: { type: "string" },
   "tab-lock-wait": { type: "string" },
   "tab-lock-release": { type: "string" },
+  "tab-lock-ended": { type: "string" },
   // Which engine runs the identity (format 6): read mode on Lightpanda, or attach mode.
   engine: { type: "string" },
   attach: { type: "string" },
@@ -195,6 +196,7 @@ const KEY_FLAGS: readonly (readonly [string, string])[] = [
   ["browser", "--browser"],
   ["tabLocks.wait", "--tab-lock-wait"],
   ["tabLocks.release", "--tab-lock-release"],
+  ["tabLocks.ended", "--tab-lock-ended"],
   ["engine", "--engine"],
   ["attach", "--attach"],
   ["record.flows", "--record-flows"],
@@ -517,8 +519,13 @@ function tuningPatch(
   // And this one: `--resources must be ...`.
   const resources = value("resources");
   if (resources !== undefined) patch.resources = resources as IdentitySettings["resources"] | null;
-  const locks = { wait: value("tab-lock-wait"), release: value("tab-lock-release") };
-  if (locks.wait !== undefined || locks.release !== undefined)
+  // Checked by the package: `tabLocks.ended must be ...`.
+  const locks = {
+    wait: value("tab-lock-wait"),
+    release: value("tab-lock-release"),
+    ended: value("tab-lock-ended") as TabLockSettings["ended"] | null | undefined,
+  };
+  if (locks.wait !== undefined || locks.release !== undefined || locks.ended !== undefined)
     patch.tabLocks = mergeGroup<TabLockSettings>(current?.tabLocks, locks);
   recordPatch(p, value, patch, current);
   actPatch(p, value, patch, current);
@@ -836,6 +843,7 @@ export function show(c: Ctx, id: string, args: string[], io: Io): number {
         `${[
           settings.tabLocks.wait !== undefined ? `wait ${settings.tabLocks.wait}` : "",
           settings.tabLocks.release !== undefined ? `release after ${settings.tabLocks.release}` : "",
+          settings.tabLocks.ended === "close" ? "close a session's tabs when it ends" : "",
         ]
           .filter(Boolean)
           .join(", ")}${s.muted(settings.sharing === "tabs" ? "" : ' (used with "sharing": "tabs")')}`,
@@ -918,7 +926,7 @@ const SET_FLAGS: FlagSpec = {
 export const SET_SYNOPSIS =
   "[--timezone <zone>] [--locale <tag>] [--languages <tag,...>] [--region <CC>] [--health-url <url>] [--health-text <text>] [--health-selector <css>] [--health off] [--no-health] " +
   "[--tabs-max <n>] [--tabs-popups close|keep] [--tabs-park <duration>] [--tabs-close <duration>] [--no-tabs] [--background-throttling true|false] [--settle <duration>] [--resources normal|low|auto] " +
-  "[--block-trackers true|false] [--block-types image,media,font] [--block-patterns <host|glob>,...] [--no-block] [--cache] [--cache-max-size <size>] [--no-cache] [--humanize auto|off|light|full|adaptive] [--cursor auto|on|off] [--notify true|false] [--last-click true|false] [--side-panel true|false] [--keep-session-cookies true|false] [--permissions <name>=grant@<site>|deny|ask|default,...] [--sharing session|tabs] [--tab-lock-wait <duration>] [--tab-lock-release <duration>] " +
+  "[--block-trackers true|false] [--block-types image,media,font] [--block-patterns <host|glob>,...] [--no-block] [--cache] [--cache-max-size <size>] [--no-cache] [--humanize auto|off|light|full|adaptive] [--cursor auto|on|off] [--notify true|false] [--last-click true|false] [--side-panel true|false] [--keep-session-cookies true|false] [--permissions <name>=grant@<site>|deny|ask|default,...] [--sharing session|tabs] [--tab-lock-wait <duration>] [--tab-lock-release <duration>] [--tab-lock-ended keep|close] " +
   "[--engine chrome|lightpanda] [--attach auto|<dir>|<url>] [--record-flows true|false] [--record-traces true|false] [--record-screenshots true|false] [--record-max-size <size>] [--no-record] " +
   "[--act] [--act-sampling true|false] [--act-provider chat-completions] [--act-endpoint <url>] [--act-model <name>] [--act-key keychain:<item>] [--act-max-steps <n>] [--act-max-tokens <n>] [--act-timeout <duration>] [--no-act] " +
   "[--captcha-provider task-api] [--captcha-endpoint <url>] [--captcha-key keychain:<item>] [--captcha-timeout <duration>] [--no-captcha] [--live true|false|auto] [--live-wait <duration>] [--no-live] " +
@@ -960,6 +968,8 @@ How the host runs this identity's Chrome (read at every Chrome start):
                                   holds, "0" (fail at once) to "10m" (default 10s)
   --tab-lock-release <duration>   with tabs: a session without calls lets go of its tabs after
                                   this, "0" (free between calls) to "24h" (default 5m)
+  --tab-lock-ended keep|close     with tabs: when a session ends, its tabs stay open ("keep",
+                                  default; no new session starts in them) or close
 
 Blocking alone keeps Chrome's own HTTP cache; the disk cache stands in for it when on.
 

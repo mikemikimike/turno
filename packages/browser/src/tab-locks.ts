@@ -16,10 +16,20 @@ export interface TabLockPolicy {
   waitMs: number;
   /** A session that makes no call for this long holds nothing; 0: tabs are free between calls. */
   releaseMs: number;
+  /** What happens to a session's tabs when mcpd says it ended: left open (unset), or closed. */
+  ended?: EndedTabs;
 }
 
+/** The values of identity.json `tabLocks.ended`. */
+export const ENDED_TABS = ["keep", "close"] as const;
+export type EndedTabs = (typeof ENDED_TABS)[number];
+
 /** The defaults, documented on the browser identities page. */
-export const DEFAULT_TAB_LOCKS: Readonly<TabLockPolicy> = Object.freeze({ waitMs: 10_000, releaseMs: 5 * 60_000 });
+export const DEFAULT_TAB_LOCKS: Readonly<TabLockPolicy> = Object.freeze({
+  waitMs: 10_000,
+  releaseMs: 5 * 60_000,
+  ended: "keep",
+});
 
 /** The lock key of calls that came without a session id (a client connected without mcpd). */
 export const DIRECT_SESSION = "";

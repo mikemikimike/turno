@@ -10,6 +10,7 @@ import { HUMANIZE_LEVELS, type HumanizeSettings } from "./humanize.js";
 import { type ProxySettings, type UserAgentMode, networkEngineClash, networkProblems } from "./network.js";
 import { type IdentityPolicy, policyProblems } from "./policy.js";
 import { type Permissions, permissionProblems } from "./permissions.js";
+import { ENDED_TABS, type EndedTabs } from "./tab-locks.js";
 import { parseDuration, parseSize } from "./units.js";
 
 /**
@@ -93,6 +94,8 @@ import { parseDuration, parseSize } from "./units.js";
  *   `{ "notifications": "deny", "geolocation": { "grant": ["https://maps.example"] } }`: `deny` or
  *   `ask` for every site, or a grant for the sites named, per name
  *   (`permissions.ts`). A name left out stays as the profile has it.
+ * - `tabLocks.ended` (format 15): with `"sharing": "tabs"`, what happens to a session's tabs when
+ *   mcpd says it ended: `"keep"` (the default) leaves them open, `"close"` closes them.
  *
  * A key that is not in the file takes the default the code resolves at launch (`defaults.ts`),
  * from the context: headless or windowed, the live view, memory pressure, the engine, the policy.
@@ -137,10 +140,12 @@ const MAX_TAB_LOCK_WAIT_MS = 10 * 60_000;
 /** Longest `tabLocks.release`. */
 const MAX_TAB_LOCK_RELEASE_MS = 24 * 3_600_000;
 
-/** With `"sharing": "tabs"`: the lock wait and the idle release, as durations. */
+/** With `"sharing": "tabs"`: the lock wait and the idle release, as durations, and the ended tabs. */
 export interface TabLockSettings {
   wait?: string;
   release?: string;
+  /** Format 15: what happens to a session's tabs when it ends (`tab-locks.ts`). */
+  ended?: EndedTabs;
 }
 
 /** The keys format 10 added. */
@@ -513,7 +518,9 @@ function tabLockProblems(t: unknown, out: string[]): void {
     if (release === undefined || release > MAX_TAB_LOCK_RELEASE_MS)
       out.push('tabLocks.release must be a duration from "0" (free between calls) to "24h", like "10m"');
   }
-  unknownKeys(t, ["wait", "release"], "tabLocks", out);
+  if (t.ended !== undefined && !(ENDED_TABS as readonly unknown[]).includes(t.ended))
+    out.push('tabLocks.ended must be "keep" (the default: a session\'s tabs stay open when it ends) or "close"');
+  unknownKeys(t, ["wait", "release", "ended"], "tabLocks", out);
 }
 
 function humanizeProblems(h: unknown, out: string[]): void {
@@ -655,6 +662,11 @@ function usesFormat14(v: Record<string, unknown>): boolean {
     FALSE_KEYS.some((k) => v[k] === false) ||
     FORMAT_14_KEYS.some((k) => v[k] !== undefined)
   );
+}
+
+/** True when the file uses what format 15 added: its keys, or `tabLocks.ended`. */
+function usesFormat15(v: Record<string, unknown>): boolean {
+  return FORMAT_15_KEYS.some((k) => v[k] !== undefined) || (isObject(v.tabLocks) && v.tabLocks.ended !== undefined);
 }
 
 /** The keys format 14 lets be `false`: each had no off value before. */
@@ -820,13 +832,7 @@ function patched(current: IdentitySettings | undefined, patch: SettingsPatch, no
   const found = formats.findIndex((keys) => keys.some((k) => next[k] !== undefined));
   const camoufox = formats.indexOf(FORMAT_11_KEYS);
   const newest = next.engine === "camoufox" && (found < 0 || found > camoufox) ? camoufox : found;
-  next.version = FORMAT_15_KEYS.some((k) => next[k] !== undefined)
-    ? 15
-    : usesFormat14(next)
-      ? 14
-      : newest < 0
-        ? 1
-        : 13 - newest;
+  next.version = usesFormat15(next) ? 15 : usesFormat14(next) ? 14 : newest < 0 ? 1 : 13 - newest;
   if (typeof next.locale === "string") next.locale = canonicalLocale(next.locale) ?? next.locale;
   if (Array.isArray(next.languages)) next.languages = (next.languages as string[]).map((l) => canonicalLocale(l) ?? l);
   if (typeof next.region === "string" && /^[a-z]{2}$/i.test(next.region)) next.region = next.region.toUpperCase();

@@ -31,7 +31,11 @@ import {
  * - Upstream points a backend that has no current tab at whatever page opens next, and at a
  *   neighbour when its tab closes. Before every call turno points the session's backend at the
  *   session's own tab (the one it last worked on, else the one it last used, else a free current
- *   tab, else a new one), and locks it (`tab-locks.ts`).
+ *   tab no other session worked in, else a new one), and locks it (`tab-locks.ts`). A session
+ *   never starts in a tab another session left: that tab holds the other session's page, maybe
+ *   a form half filled in.
+ * - When mcpd says a session ended, its tabs stay open (`tabLocks.ended: "keep"`, the default)
+ *   or close (`"close"`).
  * - `browser_close` closes only the session's tabs: the browser stays for the others.
  */
 
@@ -87,6 +91,8 @@ export class TabSharing {
   private readonly ready = new Map<string, SessionView>();
   /** The tab each session last worked on. */
   private readonly working = new Map<string, Page>();
+  /** The last session that held each tab: a tab another session left is not a fresh start. */
+  private readonly usedBy = new WeakMap<Page, string>();
   private readonly watched = new WeakSet<Page>();
   private disposed = false;
 
@@ -220,11 +226,16 @@ export class TabSharing {
     };
   }
 
-  /** mcpd said the session ended: its tabs are free (they stay open; the tab governor parks and closes them). */
+  /**
+   * mcpd said the session ended: its tabs are free. They stay open (the tab governor parks and
+   * closes them, and no new session starts in them), or close with `tabLocks.ended: "close"`.
+   */
   async endSession(session: string): Promise<void> {
-    this.locks.releaseSession(session);
+    const pages = this.locks.releaseSession(session);
     this.working.delete(session);
     await this.dropView(session);
+    if (this.options.policy.ended !== "close") return;
+    for (const page of pages) if (!page.isClosed()) await page.close().catch(() => {});
   }
 
   /** Marks, in a tab list of a result, the tabs other sessions hold. */
@@ -264,8 +275,12 @@ export class TabSharing {
     if (usable(working)) return working;
     const own = this.locks.pagesOf(session).find((p) => !p.isClosed());
     if (own) return own;
+    // A free tab, but only one no other session worked in (the browser's first tab, a tab the
+    // person opened): a tab another session left is a new tab's job.
     const current = ctx.currentTab()?.page;
-    return usable(current) ? current : undefined;
+    if (!usable(current)) return undefined;
+    const last = this.usedBy.get(current);
+    return last === undefined || last === session ? current : undefined;
   }
 
   /** Points the backend at `page` without bringing it to the front. */
@@ -289,12 +304,14 @@ export class TabSharing {
       if (error instanceof TabLockedError) return error.message;
       throw error;
     }
+    this.usedBy.set(page, session);
     this.watch(page);
     return undefined;
   }
 
   private claim(session: string, page: Page): boolean {
     if (!this.locks.claim(session, page)) return false;
+    this.usedBy.set(page, session);
     this.watch(page);
     return true;
   }

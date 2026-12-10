@@ -205,6 +205,47 @@ describe.skipIf(reason !== undefined)(reason ? `tab sharing (skipped: ${reason})
     expect(await ok(client, B, "browser_snapshot")).toContain('heading "Page a"');
   }, 60_000);
 
+  it("starts a new session in a new tab, never in one an ended session left", async () => {
+    const client = await start();
+    await ok(client, A, "browser_navigate", { url: `${web.url}/a` });
+    await client.notification({ method: SESSION_ENDED_METHOD, params: { session: A } } as never);
+    await new Promise((r) => setTimeout(r, 100));
+    // B's first call: A's page (a form half filled in, say) is not where B starts.
+    const list = await ok(client, B, "browser_tabs", { action: "list" });
+    expect(list).toMatch(/- 0: \[a\]/);
+    expect(list).toMatch(/- 1: \(current\)/);
+    expect(await ok(client, B, "browser_snapshot")).not.toContain("Page a");
+    // The tab stays open and free: B can still pick it on purpose.
+    expect(await ok(client, B, "browser_tabs", { action: "select", index: 0 })).toMatch(/- 0: \(current\) \[a\]/);
+  }, 60_000);
+
+  it("starts a session whose tabs lapsed in its own tab again, and a new one apart", async () => {
+    const client = await start({ waitMs: 400, releaseMs: 300 });
+    await ok(client, A, "browser_navigate", { url: `${web.url}/a` });
+    await new Promise((r) => setTimeout(r, 500));
+    // A lapsed and holds nothing: B starts in a tab of its own all the same.
+    expect(await ok(client, B, "browser_navigate", { url: `${web.url}/b` })).toContain(`${web.url}/b`);
+    expect(await ok(client, A, "browser_snapshot")).toContain('heading "Page a"');
+    const list = await ok(client, B, "browser_tabs", { action: "list" });
+    expect(list).toMatch(/- 0: \[a\]/);
+    expect(list).toMatch(/- 1: \(current\) \[b\]/);
+  }, 60_000);
+
+  it('closes the tabs of a session that ended with tabLocks.ended "close"', async () => {
+    addIdentity("tidy", process.env);
+    writeIdentitySettings("tidy", { sharing: "tabs", tabLocks: { ended: "close" } }, process.env);
+    const client = await start(null, undefined, "tidy");
+    await ok(client, A, "browser_navigate", { url: `${web.url}/a` });
+    await ok(client, A, "browser_tabs", { action: "new", url: `${web.url}/a2` });
+    await ok(client, B, "browser_navigate", { url: `${web.url}/b` });
+    await client.notification({ method: SESSION_ENDED_METHOD, params: { session: A } } as never);
+    await new Promise((r) => setTimeout(r, 300));
+    const list = await ok(client, B, "browser_tabs", { action: "list" });
+    expect(list).toMatch(/- 0: \(current\) \[b\]/);
+    expect(list).not.toContain("[a]");
+    expect(list).not.toContain("[a2]");
+  }, 60_000);
+
   it("takes the lock wait and the idle release from the identity's identity.json", async () => {
     addIdentity("locks", process.env);
     writeIdentitySettings("locks", { sharing: "tabs", tabLocks: { wait: "300ms", release: "2m" } }, process.env);

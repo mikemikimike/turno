@@ -177,6 +177,7 @@ export function resolveTuning(
     tabLocks: {
       ...(settings?.tabLocks?.wait === undefined ? {} : { waitMs: ms(settings.tabLocks.wait)! }),
       ...(settings?.tabLocks?.release === undefined ? {} : { releaseMs: ms(settings.tabLocks.release)! }),
+      ...(settings?.tabLocks?.ended === undefined ? {} : { ended: settings.tabLocks.ended }),
     },
     ...(low
       ? {
