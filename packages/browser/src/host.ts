@@ -2572,6 +2572,11 @@ class SessionBackend extends EventEmitter implements ServerBackend {
       const pin = script.pin;
       // The page the script runs on: the pinned one, or the current tab.
       const scriptPage = () => pin?.page ?? stock?.currentPage();
+      // A script tool of turno's own runs outside beforeStock: the read before it, the same.
+      if (SCRIPT_TOOLS.has(name)) {
+        const page = scriptPage();
+        if (page) await this.readFields(page, true);
+      }
       const handled = await (pin && scriptView
         ? onPinned(pin, scriptView.backend, () => tool.handle(context, parsed.params))
         : tool.handle(context, parsed.params));
