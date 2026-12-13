@@ -1757,10 +1757,6 @@ class SessionBackend extends EventEmitter implements ServerBackend {
         trace,
         this.host.redactor.result(errorResult(refused, !!(args._meta as { json?: boolean } | undefined)?.json)),
       );
-    if (SCRIPT_TOOLS.has(name) || name === "browser_console_messages") {
-      const page = await this.currentPageOf(session ?? DIRECT_SESSION);
-      if (page) await this.readFields(page);
-    }
     let result = await this.callLive(name, args, signal, session, sample, progress, trace);
     this.pendingPart.set(session ?? DIRECT_SESSION, "the checks turno runs on the page after the call");
     // Every page snapshot leaves compact; browser_read returns its part as it was asked for.
@@ -1973,13 +1969,14 @@ class SessionBackend extends EventEmitter implements ServerBackend {
     return `A frame on this page did not answer within ${FRAME_ANSWER_MS / 1000} s, so its content is left out of the snapshot and its fields are not read:\n${list.join("\n")}`;
   }
 
-  private noteFields(page: Page, fields: readonly PageField[]): void {
-    this.fieldsRead.set(page, performance.now());
+  /** `before`: read before the call acted, so the read after it still runs. */
+  private noteFields(page: Page, fields: readonly PageField[], before = false): void {
+    if (!before) this.fieldsRead.set(page, performance.now());
     for (const f of fields)
       this.host.redactor.addField(f.value, SENSITIVE_MARK, f.kind === "one-time code" ? FIELD_CODE_MS : undefined);
   }
 
-  private async readFields(page: Page): Promise<void> {
+  private async readFields(page: Page, before = false): Promise<void> {
     // Behind an open dialog the read would wait until someone answers it; the next call reads them.
     if (page.isClosed() || this.dialogIn(page)) return;
     // A dialog that opens while the read is on its way holds it the same way: it ends the read.
@@ -1995,7 +1992,7 @@ class SessionBackend extends EventEmitter implements ServerBackend {
     ]).finally(() => {
       if (stop) this.dialogListeners.delete(stop);
     });
-    if (fields) this.noteFields(page, fields);
+    if (fields) this.noteFields(page, fields, before);
   }
 
   /**
@@ -2883,8 +2880,12 @@ class SessionBackend extends EventEmitter implements ServerBackend {
     const starts = DEVTOOLS_START.get(name);
     if (starts) await recording?.yieldToDevtools(starts);
     await recording?.beforeCall();
-    // While a trace records, a value the person typed since the last call is known before it is traced.
-    if (recording && page) await this.readFields(page);
+    // The values the fields hold now are known first: while a trace records, a value the person
+    // typed since the last call, before it is traced; and before a script or the console, which
+    // may return a field's value as the page opens a dialog that skips the read after the call.
+    // A batch step comes here too.
+    if (page && (recording || SCRIPT_TOOLS.has(name) || name === "browser_console_messages"))
+      await this.readFields(page, true);
     const recorder = this.recorderFor(session);
     // A recorded flow keeps a URL's credentials masked, as the agent read them: not on disk.
     const pending = recorder?.active
