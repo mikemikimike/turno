@@ -186,7 +186,7 @@ async function site(): Promise<{
     "/plain": "<title>plain</title><p>plain page</p>",
     "/workers": `<title>workers</title><script>new Worker("/static/worker.js"); new SharedWorker("/static/shared.js");</script>`,
     // A password the page puts in its field after it loaded, so the navigation's snapshot did not
-    // read it.
+    // read it. The tests wait 2.5 s without a snapshot, which would read it before the script.
     "/late-password": `<title>password</title><input id="password" type="password"><script>setTimeout(() => { document.querySelector('#password').value = 'late-password-' + (new URLSearchParams(location.search).get('n') ?? '7391'); }, 1500);</script>`,
     "/a": "<title>page A</title><h1>Page A</h1>",
     "/b": "<title>page B</title><h1>Page B</h1>",
@@ -450,8 +450,9 @@ describe.skipIf(reason !== undefined)(
     }, 60_000);
 
     it("redacts a field's value a script returns as the page opens a dialog, in a batch too", async () => {
-      // Without recordings the fields were read only after the call, which the dialog skips. The
-      // result is withheld while the dialog holds the page, or masked: the value never shows.
+      // Without recordings the fields were read only after the call, which the dialog skips. Since
+      // the storage read withholds a script's result while a dialog holds the page, this mostly
+      // guards that the value never shows, withheld or masked, on all three script paths.
       writeIdentitySettings("redact-dialog", { record: { flows: false, traces: false, screenshots: false } }, sb.env);
       sb.env.TURNO_BROWSER_PAGE_SCRIPTS = "on";
       const client = await start("redact-dialog");
@@ -474,7 +475,7 @@ describe.skipIf(reason !== undefined)(
         // The value comes after the navigation's snapshot, so nothing read it before the script.
         const loaded = await call(client, "browser_navigate", { url: `${web.url}/late-password?n=${n}` });
         expect(loaded).not.toContain("[sensitive field]");
-        await sleep(1700);
+        await sleep(2500);
         const out = textOf(await run());
         expect(out).not.toContain(`late-password-${n}`);
         expect(out).toMatch(/\[sensitive field\]|its result is not shown/);
@@ -488,7 +489,7 @@ describe.skipIf(reason !== undefined)(
       const web = await site();
       onTestFinished(() => web.close());
       await call(client, "browser_navigate", { url: `${web.url}/late-password` });
-      await sleep(1700);
+      await sleep(2500);
       // The read before the call knows the old value; the one after it learns the new one.
       const ran = await client.callTool({
         name: "browser_run_code_unsafe",
