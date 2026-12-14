@@ -450,7 +450,8 @@ describe.skipIf(reason !== undefined)(
     }, 60_000);
 
     it("redacts a field's value a script returns as the page opens a dialog, in a batch too", async () => {
-      // Without recordings the fields were read only after the call, which the dialog skips.
+      // Without recordings the fields were read only after the call, which the dialog skips. The
+      // result is withheld while the dialog holds the page, or masked: the value never shows.
       writeIdentitySettings("redact-dialog", { record: { flows: false, traces: false, screenshots: false } }, sb.env);
       sb.env.TURNO_BROWSER_PAGE_SCRIPTS = "on";
       const client = await start("redact-dialog");
@@ -476,7 +477,7 @@ describe.skipIf(reason !== undefined)(
         await sleep(1700);
         const out = textOf(await run());
         expect(out).not.toContain(`late-password-${n}`);
-        expect(out).toContain("[sensitive field]");
+        expect(out).toMatch(/\[sensitive field\]|its result is not shown/);
         // The dialog was open when the call ended (`call` fails on a call that errs).
         await call(client, "browser_handle_dialog", { accept: true });
       }
